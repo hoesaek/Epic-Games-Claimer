@@ -4,7 +4,7 @@ import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { after, before, describe, test } from 'node:test';
-import { claimOffer, ensureLogin, openBrowser } from '../claimer.js';
+import { claimOffer, discoverCatalog, ensureLogin, openBrowser } from '../claimer.js';
 
 const chromiumPath = process.env.CHROMIUM_PATH;
 
@@ -54,6 +54,9 @@ const PAGES = {
     captcha: product({ captcha: true }),
 };
 
+// Two pages of free games, then an empty one.
+const CATALOG = [['un', 'deux-0a1b2c', 'trois'], ['quatre', 'cinq']];
+
 describe('claim flow', { skip: !chromiumPath && 'CHROMIUM_PATH non défini' }, () => {
     let context;
     let page;
@@ -61,7 +64,8 @@ describe('claim flow', { skip: !chromiumPath && 'CHROMIUM_PATH non défini' }, (
     const asked = [];
     const deps = {
         cfg: {
-            chromiumPath, headless: true, pollInterval: 50,
+            chromiumPath, headless: process.env.HEADED !== '1', pollInterval: 50,
+            catalogMaxPages: 10, listTimeout: 1500,
             pageTimeout: 8000, loginTimeout: 8000, orderTimeout: 6000, captchaTimeout: 6000,
         },
         log: () => {},
@@ -84,6 +88,10 @@ describe('claim flow', { skip: !chromiumPath && 'CHROMIUM_PATH non défini' }, (
             if (url.pathname === '/en-US/free-games') {
                 if (url.searchParams.has('done')) loggedIn = true;
                 return html(nav(loggedIn));
+            }
+            if (url.pathname === '/en-US/browse') {
+                const slugs = CATALOG[Number(url.searchParams.get('start')) / 40] ?? [];
+                return html(slugs.map((slug) => `<a href="/en-US/p/${slug}?lang=en-US">${slug}</a>`).join(''));
             }
             const body = PAGES[url.pathname.split('/').pop()];
             return body ? html(body) : route.abort();
@@ -114,6 +122,15 @@ describe('claim flow', { skip: !chromiumPath && 'CHROMIUM_PATH non défini' }, (
 
     test('passes the age gate', async () => {
         assert.deepEqual(await claimOffer(page, offer('age'), deps), { status: 'claimed' });
+    });
+
+    test('walks the free catalog, untried games first', async () => {
+        const priority = (id) => ({ un: null, 'deux-0a1b2c': 1 }[id] === undefined ? 0 : { un: null, 'deux-0a1b2c': 1 }[id]);
+        const all = await discoverCatalog(page, { cfg: deps.cfg, limit: 10, priority });
+        assert.deepEqual(all.map((o) => o.id), ['trois', 'quatre', 'cinq', 'deux-0a1b2c']);
+        assert.equal(all.at(-1).title, 'deux');
+        const first = await discoverCatalog(page, { cfg: deps.cfg, limit: 1, priority });
+        assert.deepEqual(first.map((o) => o.id), ['trois']);
     });
 
     test('recognises an owned game', async () => {

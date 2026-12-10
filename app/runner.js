@@ -13,10 +13,14 @@ const MESSAGES = {
     failed: ['ERROR', 'Échec'],
 };
 
+const KEEP_ALIVE = 20 * 3_600_000;
+const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
 export function createRunner({ cfg, store, log, onChange, fetchOffers = fetchFreeOffers, browser = epic }) {
     const status = { running: false, attention: null };
     let context = null;
     let stopping = false;
+    let signedIn = false;
 
     async function notify(message) {
         if (!cfg.notifyUrl) return;
@@ -36,15 +40,20 @@ export function createRunner({ cfg, store, log, onChange, fetchOffers = fetchFre
         await notify(`Epic Games Claimer : ${message}`);
     }
 
-    async function claimAll(page, offers, deps) {
-        for (const offer of offers) {
-            if (stopping) return;
+    /** Returns false when it had to give up (unanswered captcha, repeated failures, shutdown). */
+    async function claimList(page, offers, deps, { bulk = false } = {}) {
+        let failuresInARow = 0;
+        const added = [];
+        let goOn = true;
+
+        for (const [index, offer] of offers.entries()) {
+            if (stopping) return false;
             log('INFO', `Analyse : ${offer.title}`);
             let result;
             try {
                 result = await browser.claimOffer(page, offer, deps);
             } catch (error) {
-                if (stopping) return; // the browser was closed under our feet
+                if (stopping) return false; // the browser was closed under our feet
                 result = { status: 'failed', detail: error.message.split('\n')[0] };
             }
             status.attention = null;
@@ -52,28 +61,50 @@ export function createRunner({ cfg, store, log, onChange, fetchOffers = fetchFre
 
             const [level, text] = MESSAGES[result.status];
             log(level, `${text} : ${offer.title}${result.detail ? ` (${result.detail})` : ''}`);
-            if (result.status !== 'skipped') await store.record(offer, result.status);
-            if (result.status === 'claimed') await notify(`Jeu récupéré : ${offer.title}\n${offer.url}`);
+            if (result.status !== 'skipped') {
+                await store.record(offer, result.status, { countAttempt: !result.blocked });
+            }
+            if (result.status === 'claimed') {
+                added.push(offer.title);
+                if (!bulk) await notify(`Jeu récupéré : ${offer.title}\n${offer.url}`);
+            }
             if (result.status === 'failed') {
                 await fs.mkdir(cfg.screenshotDir, { recursive: true });
                 await page.screenshot({ path: path.join(cfg.screenshotDir, `${offer.id}.png`) }).catch(() => {});
-                await notify(`Échec pour ${offer.title} : ${result.detail}\n${offer.url}`);
+                if (!bulk) await notify(`Échec pour ${offer.title} : ${result.detail}\n${offer.url}`);
             }
-            // Nobody answered the captcha: insisting would only trigger more of them.
-            if (result.blocked) return;
+
+            failuresInARow = result.status === 'failed' ? failuresInARow + 1 : 0;
+            // Insisting after a refusal would only trigger more captchas.
+            if (result.blocked || (bulk && failuresInARow >= 3)) {
+                log('WARNING', 'Arrêt de la série, reprise au prochain passage.');
+                goOn = false;
+                break;
+            }
+            const ordered = result.status === 'claimed' || result.status === 'failed';
+            if (bulk && ordered && index < offers.length - 1) await sleep(cfg.claimPause);
         }
+
+        if (bulk && added.length) await notify(`${added.length} jeu(x) gratuit(s) ajouté(s) : ${added.join(', ')}`);
+        return goOn;
     }
 
-    /** mode: "scheduled" | "manual" | "login" | "f2p" */
+    /** mode: "scheduled" | "manual" | "login" | "catalog" */
     async function execute(mode) {
         let offers = [];
-        if (mode !== 'f2p') {
+        if (mode !== 'catalog') {
             offers = await fetchOffers(cfg.country);
             log('INFO', offers.length
-                ? `Jeux gratuits actuels : ${offers.map((o) => o.title).join(', ')}`
-                : 'Aucun jeu gratuit en ce moment.');
-            // Unattended runs only start a browser when there is something new.
-            if (mode === 'scheduled' && store.user && offers.every((o) => store.isDone(o.id))) {
+                ? `Jeux offerts actuellement : ${offers.map((o) => o.title).join(', ')}`
+                : 'Aucun jeu offert en ce moment.');
+        }
+        const withCatalog = mode === 'catalog' || cfg.claimCatalog;
+
+        if (mode === 'scheduled') {
+            offers = offers.filter((o) => !store.isDone(o.id));
+            // Even with nothing new, one visit a day keeps the Epic session alive.
+            const visitedRecently = Date.now() - store.lastVisit < KEEP_ALIVE;
+            if (store.user && !offers.length && !withCatalog && visitedRecently) {
                 log('INFO', 'Rien de nouveau à récupérer.');
                 return;
             }
@@ -84,18 +115,32 @@ export function createRunner({ cfg, store, log, onChange, fetchOffers = fetchFre
             const page = context.pages()[0] ?? await context.newPage();
             const deps = { cfg, log, askHuman };
             await store.setUser(await browser.ensureLogin(page, deps));
+            signedIn = true;
+            await store.touch();
             status.attention = null;
             onChange();
-            if (mode === 'f2p') {
-                offers = await browser.discoverFreeToPlay(page, cfg.f2pLimit, (id) => store.isDone(id));
-                log('INFO', `${offers.length} jeux free-to-play à traiter (maximum ${cfg.f2pLimit} par lancement).`);
-            }
-            await claimAll(page, offers, deps);
+
+            if (!await claimList(page, offers, deps) || !withCatalog) return;
+
+            const batch = await browser.discoverCatalog(page, {
+                cfg, limit: cfg.catalogBatch, priority: (id) => store.priority(id),
+            });
+            log('INFO', batch.length
+                ? `Catalogue gratuit : ${batch.length} jeu(x) à ajouter pendant ce passage.`
+                : 'Catalogue gratuit : tout est déjà dans la bibliothèque.');
+            await claimList(page, batch, deps, { bulk: true });
         } finally {
-            await context.cookies().then((cookies) => store.saveCookies(cookies)).catch(() => {});
+            await saveSession();
             await context.close().catch(() => {});
             context = null;
         }
+    }
+
+    // Only a signed-in session is saved: a timed-out login must not overwrite a good one.
+    async function saveSession() {
+        if (!signedIn || !context) return;
+        await context.cookies().then((cookies) => store.saveCookies(cookies)).catch(() => {});
+        signedIn = false;
     }
 
     return {
@@ -123,8 +168,8 @@ export function createRunner({ cfg, store, log, onChange, fetchOffers = fetchFre
         async stop() {
             stopping = true;
             if (!context) return;
-            await context.cookies().then((cookies) => store.saveCookies(cookies)).catch(() => {});
-            await context.close().catch(() => {});
+            await saveSession();
+            await context?.close().catch(() => {});
         },
         done: Promise.resolve(),
     };

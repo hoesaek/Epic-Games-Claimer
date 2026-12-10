@@ -5,7 +5,6 @@ import path from 'node:path';
 import { chromium } from 'playwright-core';
 
 export const FREE_GAMES_URL = 'https://store.epicgames.com/en-US/free-games';
-const F2P_URL = 'https://store.epicgames.com/en-US/collection/free-to-play';
 const LOGIN_URL = 'https://www.epicgames.com/id/login?lang=en-US&noHostRedirect=true&redirectUrl='
     + encodeURIComponent(FREE_GAMES_URL);
 
@@ -122,6 +121,17 @@ async function openProduct(page, url, cfg) {
     return { cta, label };
 }
 
+/** Catalog entries only come with a URL: take the real title and cover from the page. */
+async function describeOffer(page, offer) {
+    if (offer.coverUrl) return;
+    const found = await page.evaluate(() => ({
+        title: document.querySelector('h1')?.textContent.trim(),
+        coverUrl: document.querySelector('meta[property="og:image"]')?.content,
+    })).catch(() => ({}));
+    offer.title = found.title || offer.title;
+    offer.coverUrl = found.coverUrl || null;
+}
+
 /**
  * Drives the checkout iframe until Epic confirms, refuses, or the time runs out.
  * The deadline is extended when something needs a human (captcha, parental PIN).
@@ -176,6 +186,7 @@ async function checkout(page, deps) {
 export async function claimOffer(page, offer, deps) {
     const { cfg, log } = deps;
     const { cta, label } = await openProduct(page, offer.url, cfg);
+    await describeOffer(page, offer);
 
     if (label.includes('in library')) return { status: 'owned' };
     if (label.includes('requires base game')) return { status: 'requires-base-game' };
@@ -203,19 +214,45 @@ export async function claimOffer(page, offer, deps) {
     return after?.label.includes('in library') ? { status: 'claimed' } : result;
 }
 
-export async function discoverFreeToPlay(page, limit, isDone) {
-    await page.goto(F2P_URL, { waitUntil: 'domcontentloaded' });
-    await page.locator('a[href*="/p/"]').first().waitFor();
-    for (let i = 0; i < 15; i++) {
-        await page.mouse.wheel(0, 2000);
-        await page.waitForTimeout(500);
+const PAGE_SIZE = 40;
+const browseUrl = (start) => 'https://store.epicgames.com/en-US/browse?sortBy=releaseDate&sortDir=DESC'
+    + `&priceTier=tierFree&category=Game&count=${PAGE_SIZE}&start=${start}`;
+
+/**
+ * Walks the store's "free" listing until `limit` games still to claim are found.
+ * `priority(id)` returns 0 (never tried), 1 (retry later) or null (nothing to do).
+ */
+export async function discoverCatalog(page, { cfg, limit, priority }) {
+    const seen = new Set();
+    const untried = [];
+    const retries = [];
+
+    for (let index = 0; index < cfg.catalogMaxPages && untried.length < limit; index++) {
+        await page.goto(browseUrl(index * PAGE_SIZE), { waitUntil: 'domcontentloaded' });
+        const links = page.locator('a[href*="/p/"]');
+        const loaded = await links.first().waitFor({ timeout: cfg.listTimeout }).then(() => true, () => false);
+        if (!loaded) {
+            if (index === 0) throw new Error('Catalogue gratuit illisible (page vide ou vérification de sécurité).');
+            break;
+        }
+        for (let i = 0; i < 5; i++) { // cards load while scrolling
+            await page.mouse.wheel(0, 2000);
+            await page.waitForTimeout(cfg.pollInterval / 2);
+        }
+        const urls = await links.evaluateAll((anchors) => anchors.map((a) => a.href.split('?')[0]));
+
+        let added = 0;
+        for (const url of urls) {
+            const id = url.split('/').filter(Boolean).pop();
+            if (seen.has(id)) continue;
+            seen.add(id);
+            added++;
+            const rank = priority(id);
+            if (rank === null) continue;
+            const title = id.replace(/-[0-9a-f]{6}$/, '').replaceAll('-', ' ');
+            (rank === 0 ? untried : retries).push({ id, title, url, coverUrl: null });
+        }
+        if (!added) break; // past the last page
     }
-    const links = await page.locator('a[href*="/p/"]').evaluateAll((anchors) => anchors.map((a) => a.href.split('?')[0]));
-    return [...new Set(links)]
-        .map((url) => {
-            const slug = url.split('/').filter(Boolean).pop();
-            return { id: slug, title: slug.replace(/-[0-9a-f]{6}$/, '').replaceAll('-', ' '), url, coverUrl: null };
-        })
-        .filter((offer) => !isDone(offer.id))
-        .slice(0, limit);
+    return [...untried, ...retries].slice(0, limit);
 }

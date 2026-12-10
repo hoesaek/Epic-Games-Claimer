@@ -59,43 +59,92 @@ test('store: persists claims per account', async () => {
     const reopened = await openStore(dir);
     assert.equal(reopened.isDone('1'), true);
     assert.equal(reopened.isDone('2'), false, 'a failure is retried');
+    assert.deepEqual(['1', '2', 'new'].map((id) => reopened.priority(id)), [null, 1, 0]);
+    await reopened.record({ id: '2' }, 'failed', { countAttempt: false });
+    await reopened.record({ id: '2' }, 'failed');
+    await reopened.record({ id: '2' }, 'failed');
+    assert.equal(reopened.priority('2'), null, 'given up after three real attempts');
     assert.equal(reopened.history().find((g) => g.title === 'Jeu').status, 'claimed');
     await reopened.setUser('b');
     assert.equal(reopened.isDone('1'), false);
 });
 
-test('runner: no browser when there is nothing new, one run at a time, unattended captcha stops', async () => {
+async function fakeRunner(overrides = {}) {
     const dir = await tempDir();
     const store = await openStore(dir);
-    let opened = 0;
-    let claimed = 0;
-    let result = { status: 'claimed' };
-    const page = { screenshot: async () => {} };
+    const calls = { opened: 0, claimed: [], saved: 0 };
+    const state = { result: { status: 'claimed' }, offers: [], catalog: [], login: async () => 'testeur' };
     const browser = {
-        openBrowser: async () => (opened++, { pages: () => [page], cookies: async () => [], close: async () => {} }),
-        ensureLogin: async () => 'testeur',
-        claimOffer: async () => (claimed++, result),
+        openBrowser: async () => (calls.opened++, {
+            pages: () => [{ screenshot: async () => {} }],
+            cookies: async () => (calls.saved++, []),
+            close: async () => {},
+        }),
+        ensureLogin: () => state.login(),
+        claimOffer: async (page, offer) => (calls.claimed.push(offer.id), state.result),
+        discoverCatalog: async (page, { priority }) => state.catalog.filter((o) => priority(o.id) !== null),
     };
-    const offers = [{ id: '1', title: 'Un' }, { id: '2', title: 'Deux' }];
     const runner = createRunner({
-        cfg: { screenshotDir: path.join(dir, 'shots') }, store, browser,
-        log: () => {}, onChange: () => {}, fetchOffers: async () => offers,
+        cfg: { screenshotDir: path.join(dir, 'shots'), claimCatalog: false, claimPause: 0, ...overrides },
+        store, browser, log: () => {}, onChange: () => {}, fetchOffers: async () => state.offers,
     });
+    const run = async (mode) => { runner.start(mode); await runner.done; };
+    return { runner, run, calls, state, store };
+}
+const games = (...ids) => ids.map((id) => ({ id, title: id }));
+
+test('runner: no browser when there is nothing new, one run at a time', async () => {
+    const { runner, run, calls, state } = await fakeRunner();
+    state.offers = games('1', '2');
 
     assert.equal(runner.start('scheduled'), true);
     assert.equal(runner.start('manual'), false);
     await runner.done;
-    assert.deepEqual([opened, claimed], [1, 2]);
+    assert.deepEqual([calls.opened, calls.claimed], [1, ['1', '2']]);
 
-    runner.start('scheduled');
-    await runner.done;
-    assert.equal(opened, 1, 'already claimed: browser not started');
+    await run('scheduled');
+    assert.equal(calls.opened, 1, 'already claimed and visited today: browser not started');
+});
 
-    offers.splice(0, 2, { id: '3', title: 'Trois' }, { id: '4', title: 'Quatre' });
-    result = { status: 'failed', detail: 'captcha', blocked: true };
-    runner.start('scheduled');
-    await runner.done;
-    assert.equal(claimed, 3, 'stops after the first blocked offer');
+test('runner: after one login, claims the giveaways then the free catalog, once each', async () => {
+    const { run, calls, state } = await fakeRunner({ claimCatalog: true });
+    state.offers = games('offert');
+    state.catalog = games('offert', 'libre-1', 'libre-2');
+
+    await run('scheduled');
+    assert.deepEqual(calls.claimed, ['offert', 'libre-1', 'libre-2']);
+
+    state.catalog.push(...games('nouveau'));
+    await run('scheduled');
+    assert.deepEqual(calls.claimed.slice(3), ['nouveau'], 'only the new game');
+});
+
+test('runner: an unanswered captcha stops everything and is not counted against the game', async () => {
+    const { run, calls, state, store } = await fakeRunner({ claimCatalog: true });
+    state.offers = games('1', '2');
+    state.catalog = games('3');
+    state.result = { status: 'failed', detail: 'captcha', blocked: true };
+
+    await run('scheduled');
+    assert.deepEqual(calls.claimed, ['1']);
+    assert.equal(store.priority('1'), 1);
+});
+
+test('runner: a bulk run stops after three failures in a row', async () => {
+    const { run, calls, state } = await fakeRunner({ claimCatalog: true });
+    state.catalog = games('a', 'b', 'c', 'd');
+    state.result = { status: 'failed', detail: 'refus' };
+
+    await run('catalog');
+    assert.deepEqual(calls.claimed, ['a', 'b', 'c']);
+});
+
+test('runner: a failed login does not overwrite the saved session', async () => {
+    const { run, calls, state, runner } = await fakeRunner();
+    state.login = async () => { throw new Error('Délai de connexion dépassé.'); };
+
+    await run('login');
+    assert.equal(calls.saved, 0);
     assert.equal(runner.status.running, false);
 });
 

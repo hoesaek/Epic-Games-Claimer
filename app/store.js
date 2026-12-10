@@ -3,6 +3,7 @@ import path from 'node:path';
 
 // Statuses for which an offer never needs to be opened again.
 const DONE = new Set(['claimed', 'owned', 'unavailable']);
+const MAX_ATTEMPTS = 3;
 
 async function readJson(file, fallback) {
     try {
@@ -36,13 +37,27 @@ export async function openStore(dataDir) {
         isDone(id) {
             return DONE.has(state.games[key(id)]?.status);
         },
-        async record(offer, status) {
+        /** For the catalog: 0 = never tried, 1 = worth retrying, null = leave it. */
+        priority(id) {
+            const game = state.games[key(id)];
+            if (!game) return 0;
+            if (DONE.has(game.status) || game.status === 'requires-base-game') return null;
+            return game.attempts >= MAX_ATTEMPTS ? null : 1;
+        },
+        get lastVisit() { return state.lastVisit ?? 0; },
+        async touch() {
+            state.lastVisit = Date.now();
+            await writeJson(stateFile, state);
+        },
+        /** `countAttempt` is false when the failure is not the game's fault (captcha). */
+        async record(offer, status, { countAttempt = true } = {}) {
             const previous = state.games[key(offer.id)];
             // A later "owned" must not hide that the tool itself claimed the game.
             if (previous?.status === 'claimed' && status === 'owned') return;
             state.games[key(offer.id)] = {
                 title: offer.title, url: offer.url, coverUrl: offer.coverUrl,
                 user: state.user, status, date: new Date().toISOString(),
+                attempts: (previous?.attempts ?? 0) + (status === 'failed' && countAttempt ? 1 : 0),
             };
             await writeJson(stateFile, state);
         },

@@ -1,7 +1,8 @@
 services:
   epic-claimer:
+    # Pulls the published amd64/arm64 image; "--build" builds it locally instead.
+    image: ${IMAGE:-ghcr.io/hoesaek/epic-games-claimer:latest}
     build: .
-    image: epic-games-claimer:local
     container_name: epic-claimer
     restart: unless-stopped
     stop_grace_period: 20s # lets Chromium save the login before exiting
@@ -9,6 +10,8 @@ services:
       TZ: ${TZ:-Europe/Paris}
       COUNTRY: ${COUNTRY:-FR}
       CHECK_TIMES: ${CHECK_TIMES:-17:05,23:05}
+      CLAIM_CATALOG: ${CLAIM_CATALOG:-1}
+      CATALOG_BATCH: ${CATALOG_BATCH:-10}
       VNC_PASSWORD: ${VNC_PASSWORD:-}
       DASHBOARD_PASSWORD: ${DASHBOARD_PASSWORD:-}
       NOTIFY_URL: ${NOTIFY_URL:-}

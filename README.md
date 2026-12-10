@@ -1,7 +1,10 @@
 # Epic Games Claimer
 
-Récupère automatiquement les jeux offerts chaque semaine sur l'Epic Games Store.
+Vous vous connectez une fois ; il ajoute ensuite à votre bibliothèque les jeux offerts
+par l'Epic Games Store, tout le catalogue gratuit, puis les nouveautés.
 Un seul conteneur : le démon, le tableau de bord et un navigateur pilotable à distance.
+Images `linux/amd64` et `linux/arm64` : Linux, Windows et macOS (Docker Desktop, Intel ou
+Apple Silicon), NAS et Raspberry Pi 64 bits.
 
 ## Démarrage
 
@@ -37,13 +40,18 @@ docker run -d --name epic-claimer --restart unless-stopped \
 
 ## Fonctionnement
 
-- Deux vérifications par jour (`CHECK_TIMES`) via le flux public d'Epic. Le navigateur
-  n'est lancé que s'il y a un jeu nouveau, ce qui économise mémoire et CPU.
+- Deux passages par jour (`CHECK_TIMES`). Les jeux offerts viennent du flux public d'Epic.
+  Avec `CLAIM_CATALOG=0`, le navigateur ne démarre que pour un nouveau jeu ou pour la
+  visite quotidienne.
+- Le catalogue gratuit est ajouté par lots (`CATALOG_BATCH`, 10 par passage), avec une
+  pause entre deux jeux. Un catalogue de plusieurs centaines de jeux prend donc des semaines.
+  `CLAIM_CATALOG=0` limite l'outil aux jeux offerts.
+- Une visite par jour entretient la session. Epic peut tout de même l'expirer ou demander
+  une nouvelle vérification : vous êtes alors prévenu.
 - Seul le bouton **Get** est cliqué : un article payant n'est jamais commandé.
 - Si Epic demande un captcha ou un code parental, vous êtes prévenu (tableau de bord et
   `NOTIFY_URL`) et vous le validez vous-même dans la vue en direct. Rien n'est contourné.
-- La **récupération massive F2P** traite au plus `F2P_LIMIT` (20) jeux par clic et
-  s'arrête si un captcha reste sans réponse.
+- Une série s'arrête si un captcha reste sans réponse ou après trois échecs de suite.
 
 ## Dépannage
 
@@ -55,6 +63,17 @@ docker run -d --name epic-claimer --restart unless-stopped \
 | Repartir de zéro (déconnexion) | `docker compose down` puis `docker volume rm epic-claimer-data` |
 
 Pour `DRY_RUN`, arrêtez d'abord le service (`docker compose down`).
+
+## Vérifier l'image
+
+```sh
+docker compose build
+bash scripts/smoke-test.sh ghcr.io/hoesaek/epic-games-claimer:latest
+```
+
+Ce test démarre un conteneur jetable sans contacter Epic : tableau de bord, noVNC, tests
+de parcours dans le Chromium de l'image, persistance de la session et arrêt propre.
+La CI le lance en amd64 et en arm64, puis publie l'image depuis `main`.
 
 ## Développement
 

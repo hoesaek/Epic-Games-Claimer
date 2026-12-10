@@ -21,6 +21,12 @@ export const cfg = {
     orderTimeout: 90_000,
     pageTimeout: 60_000,
     pollInterval: 1000,
-    f2pLimit: Number(env.F2P_LIMIT) || 20,
+    // Whole free catalog, a few games per run: bulk ordering is what triggers captchas.
+    claimCatalog: env.CLAIM_CATALOG !== '0',
+    catalogBatch: Number(env.CATALOG_BATCH) || 10,
+    catalogMaxPages: 50,
+    listTimeout: 30_000,
+    claimPause: 20_000,
+    runOnStart: env.RUN_ON_START !== '0',
     dryRun: env.DRY_RUN === '1',
 };

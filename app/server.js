@@ -4,7 +4,7 @@ import fs from 'node:fs/promises';
 import http from 'node:http';
 
 const PAGE = new URL('./public/index.html', import.meta.url);
-const ACTIONS = { '/api/claim': 'manual', '/api/login': 'login', '/api/claim-all': 'f2p' };
+const ACTIONS = { '/api/claim': 'manual', '/api/login': 'login', '/api/claim-all': 'catalog' };
 const LOG_BACKLOG = 200;
 
 const digest = (value) => crypto.createHash('sha256').update(value).digest();

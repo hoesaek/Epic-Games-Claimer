@@ -45,5 +45,5 @@ dashboard.server.listen(cfg.port, () => {
     dashboard.log('INFO', `Dashboard disponible sur le port ${cfg.port}.`);
     schedule();
     dashboard.log('INFO', `Prochaine vérification : ${next.toLocaleString('fr-FR')}.`);
-    runner.start('scheduled');
+    if (cfg.runOnStart) runner.start('scheduled');
 });

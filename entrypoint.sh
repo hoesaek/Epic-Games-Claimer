@@ -14,7 +14,7 @@ fi
 ulimit -n 65536 2>/dev/null || true
 
 # Leftovers from a previous run of this container would keep Xvfb from starting.
-rm -f /tmp/.X99-lock /tmp/.X11-unix/X99
+rm -f /tmp/.X99-lock /tmp/.X11-unix/X99 /tmp/vncpass
 
 Xvfb "$DISPLAY" -screen 0 1280x800x24 -nolisten tcp &
 tries=0

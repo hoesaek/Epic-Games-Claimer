@@ -19,7 +19,7 @@ export function parseFreeOffers(feed, now = new Date()) {
         const image = (type) => element.keyImages?.find((key) => key.type === type)?.url;
         const section = element.offerType === 'BUNDLE' ? 'bundles' : 'p';
         return [{
-            id: element.id,
+            id: slug.split('/').pop(), // same id as in the catalog
             title: element.title,
             url: `https://store.epicgames.com/en-US/${section}/${slug}`,
             coverUrl: image('OfferImageTall') || image('Thumbnail') || image('OfferImageWide') || null,
