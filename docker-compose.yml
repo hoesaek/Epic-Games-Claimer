@@ -1,33 +1,32 @@
 services:
-  # ==========================================================
-  # SERVICE 1 : MODULE DE CONNEXION (LANCEMENT MANUEL)
-  # docker compose run --rm -p 9222:9222 service1-login
-  # ==========================================================
-  service1-login:
-    image: ghcr.io/hoesaek/epic-games-claimer-service1:latest
-    container_name: epic-login
-    environment:
-      - SESSION_SECRET_KEY=EpicGamesSuperSecretKey12345678!
-      - TZ=Europe/Paris
-    volumes:
-      - ./session_data:/app/shared
-    ports:
-      - "6080:6080"
-
-  # ==========================================================
-  # SERVICE 2 : DÉMON DE RÉCUPÉRATION (BACKGROUND SERVER)
-  # ==========================================================
-  service2-daemon:
-    image: ghcr.io/hoesaek/epic-games-claimer-service2:latest
-    container_name: epic-daemon
+  epic-claimer:
+    build: .
+    image: epic-games-claimer:local
+    container_name: epic-claimer
     restart: unless-stopped
+    stop_grace_period: 20s # lets Chromium save the login before exiting
     environment:
-      - SESSION_SECRET_KEY=EpicGamesSuperSecretKey12345678!
-      - TZ=Europe/Paris
+      TZ: ${TZ:-Europe/Paris}
+      COUNTRY: ${COUNTRY:-FR}
+      CHECK_TIMES: ${CHECK_TIMES:-17:05,23:05}
+      VNC_PASSWORD: ${VNC_PASSWORD:-}
+      DASHBOARD_PASSWORD: ${DASHBOARD_PASSWORD:-}
+      NOTIFY_URL: ${NOTIFY_URL:-}
+      NOVNC_PORT: ${NOVNC_PORT:-6080}
     ports:
-      - "8080:8080"
+      # Local only by default. Set BIND_IP=0.0.0.0 (and both passwords) to reach it from your network.
+      - "${BIND_IP:-127.0.0.1}:${DASHBOARD_PORT:-8080}:8080"
+      - "${BIND_IP:-127.0.0.1}:${NOVNC_PORT:-6080}:6080"
     volumes:
-      - ./session_data:/app/shared
+      - claimer-data:/data
+    security_opt:
+      - no-new-privileges:true
+    logging:
+      driver: json-file
+      options:
+        max-size: 5m
+        max-file: "3"
 
 volumes:
-  session_data:
+  claimer-data:
+    name: epic-claimer-data

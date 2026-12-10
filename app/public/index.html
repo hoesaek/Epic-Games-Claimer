@@ -3,6 +3,7 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <link rel="icon" href="data:,">
     <title>Epic Games Claimer - Premium Dashboard</title>
     <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;600;800&family=JetBrains+Mono:wght@400;700&display=swap" rel="stylesheet">
     <style>
@@ -71,6 +72,7 @@
 
         .actions {
             display: flex;
+            flex-wrap: wrap;
             gap: 1rem;
             justify-content: center;
             margin-bottom: 2rem;
@@ -334,28 +336,51 @@
         @keyframes slideUp { from { opacity: 0; transform: translateY(20px); } to { opacity: 1; transform: translateY(0); } }
         @keyframes fadeIn { from { opacity: 0; } to { opacity: 1; } }
 
+            .btn-manual:disabled { opacity: 0.5; cursor: not-allowed; transform: none; }
+
+        #attention {
+            display: none;
+            max-width: 800px;
+            margin: 0 auto 1.5rem;
+            padding: 1rem 1.5rem;
+            border-radius: 12px;
+            border: 1px solid #eab308;
+            background: rgba(234, 179, 8, 0.1);
+            color: #fde047;
+        }
+        #attention a { color: #fff; font-weight: 600; }
+
+        #viewer-wrapper {
+            display: none;
+            background: #0a0a0a;
+            border: 1px solid var(--border-color);
+            border-radius: 20px;
+            overflow: hidden;
+            margin-bottom: 2rem;
+            box-shadow: 0 20px 40px rgba(0,0,0,0.5);
+        }
+        #live-view { width: 100%; aspect-ratio: 16 / 10; border: 0; display: block; background: #000; }
+        #next-run { color: var(--text-muted); font-size: 0.85rem; margin-bottom: 1rem; }
+        .badge.echec { background: rgba(239, 68, 68, 0.2); color: #f87171; border: 1px solid rgba(239, 68, 68, 0.4); }
+
     </style>
 </head>
 <body>
 
     <header>
         <h1>Epic Games Claimer</h1>
-        <div id="user-display"><div class="loader" style="width:15px; height:15px; display:inline-block; margin:0; vertical-align:middle; border-width:2px;"></div> Vérification du compte...</div>
-        
+        <div id="user-display">Chargement...</div>
+        <div id="next-run"></div>
+        <div id="attention" role="alert"><span id="attention-text"></span> <a id="attention-link" target="_blank" rel="noopener">Ouvrir le navigateur en plein écran</a></div>
+
         <div class="actions">
-            <button class="btn-manual" onclick="triggerManualClaim(false)" id="btn-trigger">
-                <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polygon points="5 3 19 12 5 21 5 3"></polygon></svg>
-                Vérifier Hebdomadaire
-            </button>
-            <button class="btn-manual btn-primary" onclick="triggerManualClaim(true)" id="btn-trigger-all">
-                <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path><polyline points="7 10 12 15 17 10"></polyline><line x1="12" y1="15" x2="12" y2="3"></line></svg>
-                Récupération Massive F2P
-            </button>
+            <button class="btn-manual btn-primary" data-action="/api/claim">Vérifier maintenant</button>
+            <button class="btn-manual" data-action="/api/login">Se connecter</button>
+            <button class="btn-manual" data-action="/api/claim-all">Récupération massive F2P</button>
         </div>
     </header>
 
     <div class="container">
-        <!-- Sidebar -->
         <div class="sidebar">
             <div class="stats-card">
                 <div class="stat-item">
@@ -363,42 +388,33 @@
                     <div class="stat-label">Analysés</div>
                 </div>
                 <div class="stat-item">
-                    <div class="stat-value" id="stat-claimed" style="background: linear-gradient(135deg, var(--primary), var(--accent)); -webkit-background-clip: text;">0</div>
+                    <div class="stat-value" id="stat-claimed">0</div>
                     <div class="stat-label">Récupérés</div>
                 </div>
             </div>
 
-            <!-- Terminal d'activité en direct -->
             <div class="terminal-container">
                 <div class="terminal-header">
                     <div class="terminal-dot dot-r"></div>
                     <div class="terminal-dot dot-y"></div>
                     <div class="terminal-dot dot-g"></div>
-                    <span style="margin-left:10px;">Démon Activity Log</span>
+                    <span style="margin-left:10px;">Journal d'activité</span>
                 </div>
-                <div class="terminal-body" id="terminal-body">
-                    <p style="color: #6b7280;">En attente d'événements serveur...</p>
-                </div>
+                <div class="terminal-body" id="terminal-body"></div>
             </div>
         </div>
 
-        <!-- Main Content (Jeux) -->
         <div>
-            <!-- Live Browser Viewer -->
-            <div id="viewer-wrapper" style="display: none; background: #0a0a0a; border: 1px solid var(--border-color); border-radius: 20px; overflow: hidden; margin-bottom: 2rem; box-shadow: 0 20px 40px rgba(0,0,0,0.5); animation: fadeInDown 0.5s ease-out;">
+            <div id="viewer-wrapper">
                 <div class="terminal-header">
                     <div class="terminal-dot dot-r"></div>
                     <div class="terminal-dot dot-y"></div>
                     <div class="terminal-dot dot-g"></div>
-                    <span style="margin-left:10px;">Live Browser View (Real-time)</span>
+                    <span style="margin-left:10px;">Navigateur en direct (cliquez dedans pour agir)</span>
                 </div>
-                <img id="live-view" style="width: 100%; max-height: 600px; object-fit: contain; display: block; background: #000;" src="" />
+                <iframe id="live-view" title="Navigateur en direct"></iframe>
             </div>
 
-            <div id="loading" class="empty-state">
-                <div class="loader"></div>
-                <p>Chargement de l'historique...</p>
-            </div>
             <div class="games-grid" id="games-grid"></div>
         </div>
     </div>
@@ -406,161 +422,114 @@
     <div id="notification" class="notification"></div>
 
     <script>
-        // --- LIVE TERMINAL (SSE) ---
-        const terminal = document.getElementById('terminal-body');
-        const evtSource = new EventSource('/api/logs/stream');
-        
-        evtSource.onmessage = function(event) {
-            const data = JSON.parse(event.data);
-            
-            // Gestion du flux vidéo (Live View)
-            if (data.image !== undefined) {
-                const wrapper = document.getElementById('viewer-wrapper');
-                const img = document.getElementById('live-view');
-                if (data.image) {
-                    wrapper.style.display = 'block';
-                    img.src = 'data:image/jpeg;base64,' + data.image;
-                } else {
-                    wrapper.style.display = 'none';
-                }
+        const $ = (id) => document.getElementById(id);
+        const terminal = $('terminal-body');
+        const COLORS = { SUCCESS: '#4ade80', ERROR: '#f87171', WARNING: '#facc15', DEBUG: '#6b7280' };
+        const LABELS = {
+            claimed: ['Nouveau', 'nouveau'],
+            owned: ['Existant', 'existant'],
+            failed: ['Échec', 'echec'],
+            unavailable: ['Indisponible', 'existant'],
+            'requires-base-game': ['Jeu de base requis', 'existant'],
+        };
+
+        // Everything coming from the server is inserted as text, never as HTML.
+        function element(tag, className, text) {
+            const node = document.createElement(tag);
+            if (className) node.className = className;
+            if (text !== undefined) node.textContent = text;
+            return node;
+        }
+
+        function renderStatus(status) {
+            $('user-display').textContent = status.user ? 'Compte actif : ' + status.user : 'Pas encore connecté';
+            $('next-run').textContent = status.nextRun
+                ? 'Prochaine vérification : ' + new Date(status.nextRun).toLocaleString('fr-FR') : '';
+            document.querySelectorAll('[data-action]').forEach((button) => { button.disabled = status.running; });
+
+            const vnc = location.protocol + '//' + location.hostname + ':' + status.novncPort
+                + '/vnc.html?autoconnect=1&resize=scale';
+            $('attention').style.display = status.attention ? 'block' : 'none';
+            $('attention-text').textContent = status.attention || '';
+            $('attention-link').href = vnc;
+
+            // The noVNC frame is only loaded while a run is going.
+            const frame = $('live-view');
+            $('viewer-wrapper').style.display = status.running ? 'block' : 'none';
+            if (status.running && !frame.getAttribute('src')) frame.src = vnc;
+            if (!status.running && frame.getAttribute('src')) frame.removeAttribute('src');
+        }
+
+        async function fetchHistory() {
+            const grid = $('games-grid');
+            const games = await (await fetch('/api/history')).json();
+            $('stat-total').textContent = games.length;
+            $('stat-claimed').textContent = games.filter((game) => game.status === 'claimed').length;
+
+            if (!games.length) {
+                const empty = element('div', 'empty-state');
+                empty.append(element('h2', '', 'Bibliothèque vide'), element('p', '', "Aucun jeu n'a été récupéré pour le moment."));
+                grid.replaceChildren(empty);
                 return;
             }
 
-            const p = document.createElement('p');
-            
-            // Colorisation basique selon le tag
-            let text = data.msg;
-            if(text.includes('[SUCCESS]')) p.style.color = '#4ade80';
-            else if(text.includes('[ERROR]')) p.style.color = '#f87171';
-            else if(text.includes('[WARNING]')) p.style.color = '#facc15';
-            else if(text.includes('[DEBUG]')) p.style.color = '#6b7280';
-            else p.style.color = '#a3a3a3'; // INFO or default
-            
-            p.innerText = text;
-            
-            // Remove waiting message if exists
-            if (terminal.innerHTML.includes("En attente d'événements")) {
-                terminal.innerHTML = '';
-            }
+            grid.replaceChildren(...games.map((game) => {
+                const card = element('a', 'game-card');
+                card.href = game.url;
+                card.target = '_blank';
+                card.rel = 'noopener';
 
-            terminal.appendChild(p);
-            terminal.scrollTop = terminal.scrollHeight; // Auto-scroll
-            
-            // Refresh history and user if certain keywords appear
-            if(text.includes('Fin de la routine') || text.includes('Session valide')) {
-                fetchUser();
-                fetchHistory();
-            }
+                const cover = element(game.coverUrl ? 'img' : 'div', 'game-cover');
+                if (game.coverUrl) {
+                    cover.src = game.coverUrl;
+                    cover.alt = game.title;
+                    cover.loading = 'lazy';
+                }
+
+                const [label, style] = LABELS[game.status] || [game.status, 'existant'];
+                const date = new Date(game.date).toLocaleDateString('fr-FR', { day: 'numeric', month: 'short', year: 'numeric' });
+                const meta = element('div', 'game-meta');
+                meta.append(element('span', 'game-date', date), element('span', 'badge ' + style, label));
+                const info = element('div', 'game-info');
+                info.append(element('h3', 'game-title', game.title), meta);
+                card.append(cover, info);
+                return card;
+            }));
+        }
+
+        let refreshTimer;
+        const events = new EventSource('/api/logs/stream');
+        events.onmessage = (event) => {
+            const data = JSON.parse(event.data);
+            if (data.reset) return terminal.replaceChildren();
+            if (data.status) return renderStatus(data.status);
+
+            const line = element('p', '', data.msg);
+            line.style.color = COLORS[data.level] || '#a3a3a3';
+            terminal.append(line);
+            while (terminal.childElementCount > 300) terminal.firstChild.remove();
+            terminal.scrollTop = terminal.scrollHeight;
+            // Debounced: the log backlog is replayed in one burst on page load.
+            clearTimeout(refreshTimer);
+            refreshTimer = setTimeout(fetchHistory, 300);
         };
 
-        // --- FETCH USER ---
-        async function fetchUser() {
+        function showNotification(message) {
+            const notification = $('notification');
+            notification.textContent = message;
+            notification.classList.add('show');
+            setTimeout(() => notification.classList.remove('show'), 4000);
+        }
+
+        document.querySelectorAll('[data-action]').forEach((button) => button.addEventListener('click', async () => {
             try {
-                const response = await fetch('/api/user');
-                const data = await response.json();
-                if (data.username && data.username !== "En attente de connexion...") {
-                    document.getElementById('user-display').innerHTML = `Compte Actif : <strong style="color: #f97316;">${data.username}</strong>`;
-                } else {
-                    document.getElementById('user-display').innerHTML = `❌ Aucune session valide (Lancez le Service 1)`;
-                }
-            } catch (e) {
-                document.getElementById('user-display').innerText = "Serveur hors ligne.";
+                const response = await fetch(button.dataset.action, { method: 'POST', headers: { 'X-Requested-With': 'dashboard' } });
+                showNotification((await response.json()).message || 'Erreur côté serveur.');
+            } catch {
+                showNotification('Serveur injoignable.');
             }
-        }
+        }));
 
-        // --- FETCH HISTORY ---
-        async function fetchHistory() {
-            try {
-                const response = await fetch('/api/history');
-                const games = await response.json();
-                
-                document.getElementById('loading').style.display = 'none';
-                const grid = document.getElementById('games-grid');
-                
-                if (games.length === 0) {
-                    grid.innerHTML = `
-                        <div class="empty-state">
-                            <h2 style="margin-bottom: 1rem; color: #fff;">Bibliothèque Vide</h2>
-                            <p style="color: #94a3b8;">Aucun jeu n'a été récupéré pour le moment.</p>
-                        </div>
-                    `;
-                    return;
-                }
-
-                document.getElementById('stat-total').textContent = games.length;
-                document.getElementById('stat-claimed').textContent = games.filter(g => g.status === 'Nouveau').length;
-
-                grid.innerHTML = ''; // Clear
-                games.forEach((game, index) => {
-                    const card = document.createElement('a');
-                    card.href = game.url;
-                    card.target = "_blank";
-                    card.className = 'game-card';
-                    card.style.animationDelay = `${(index % 10) * 0.1}s`;
-
-                    const date = new Date(game.date).toLocaleDateString('fr-FR', {
-                        day: 'numeric', month: 'short', year: 'numeric'
-                    });
-
-                    const badgeClass = game.status === 'Nouveau' ? 'nouveau' : 'existant';
-
-                    card.innerHTML = `
-                        <img class="game-cover" src="${game.coverUrl || 'https://via.placeholder.com/400x500/111/333?text=Cover'}" alt="${game.title}" loading="lazy" onerror="this.src='https://via.placeholder.com/400x500/111/333?text=Cover'">
-                        <div class="game-info">
-                            <h3 class="game-title">${game.title}</h3>
-                            <div class="game-meta">
-                                <span class="game-date">${date}</span>
-                                <span class="badge ${badgeClass}">${game.status}</span>
-                            </div>
-                        </div>
-                    `;
-                    grid.appendChild(card);
-                });
-
-            } catch (error) {
-                console.error('Error fetching history:', error);
-            }
-        }
-
-        // --- ACTIONS ---
-        async function triggerManualClaim(claimAll) {
-            const btn = claimAll ? document.getElementById('btn-trigger-all') : document.getElementById('btn-trigger');
-            const originalContent = btn.innerHTML;
-            
-            try {
-                btn.disabled = true;
-                btn.style.opacity = '0.7';
-                btn.innerHTML = '<div class="loader" style="width: 15px; height: 15px; border-width: 2px;"></div> Lancement...';
-
-                const endpoint = claimAll ? '/api/claim-all' : '/api/claim';
-                const response = await fetch(endpoint, { method: 'POST' });
-                const result = await response.json();
-
-                if (result.success) {
-                    showNotification('Ordre envoyé ! Regardez le terminal.', 'success');
-                } else {
-                    showNotification('Erreur côté serveur.', 'error');
-                }
-            } catch (error) {
-                showNotification('Serveur injoignable.', 'error');
-            } finally {
-                setTimeout(() => {
-                    btn.disabled = false;
-                    btn.style.opacity = '1';
-                    btn.innerHTML = originalContent;
-                }, 3000);
-            }
-        }
-
-        function showNotification(message, type) {
-            const notif = document.getElementById('notification');
-            notif.innerHTML = message;
-            notif.className = `notification show ${type}`;
-            setTimeout(() => { notif.className = 'notification'; }, 4000);
-        }
-
-        // Init
-        fetchUser();
         fetchHistory();
     </script>
 </body>
