@@ -56,7 +56,19 @@ step "Serveur VNC actif sur l'écran virtuel"
 in_container node -e "require('net').connect(5900,'127.0.0.1').once('data',d=>process.exit(String(d).startsWith('RFB')?0:1)).on('error',()=>process.exit(1))"
 
 step "L'application ne tourne pas en root"
-docker exec "$NAME" sh -c 'for p in /proc/[0-9]*; do [ "$(cat $p/comm 2>/dev/null)" = node ] && grep -q "^Uid:[[:space:]]*1000" $p/status && exit 0; done; exit 1'
+# Looked up by command line: Node 24 renames its main thread, so /proc/*/comm is not "node".
+docker exec "$NAME" sh -c '
+for p in /proc/[0-9]*; do
+    case "$(tr "\0" " " < "$p/cmdline" 2>/dev/null)" in
+        "node index.js "*)
+            uid=$(sed -n "s/^Uid:[[:space:]]*\([0-9]*\).*/\1/p" "$p/status")
+            echo "uid=$uid"
+            [ "$uid" = 1000 ]
+            exit ;;
+    esac
+done
+echo "processus node introuvable"
+exit 1'
 
 step "Tests, avec le Chromium de l'image sur l'écran virtuel"
 docker cp app/test "$NAME":/app/test
