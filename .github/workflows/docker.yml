@@ -1,4 +1,4 @@
-name: Test and publish Docker image
+name: Test and publish
 
 on:
   push:
@@ -63,3 +63,70 @@ jobs:
           cache-from: |
             type=gha,scope=amd64
             type=gha,scope=arm64
+
+  portable:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { target: windows-x64, runner: windows-2025 }
+          - { target: windows-arm64, runner: windows-11-arm }
+          - { target: macos-arm64, runner: macos-15 }
+          - { target: macos-x64, runner: macos-15-intel }
+          - { target: linux-x64, runner: ubuntu-24.04 }
+          - { target: linux-arm64, runner: ubuntu-24.04-arm }
+    runs-on: ${{ matrix.runner }}
+    defaults:
+      run:
+        shell: bash
+    env:
+      # GitHub's Linux runners forbid the unprivileged user namespaces Chromium's sandbox needs.
+      CHROMIUM_NO_SANDBOX: ${{ startsWith(matrix.target, 'linux') && '1' || '0' }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - run: npm ci
+        working-directory: app
+      - name: Install a Chromium where the runner has none
+        if: matrix.target == 'linux-arm64'
+        working-directory: app
+        run: |
+          npx playwright-core install --with-deps chromium
+          echo "CHROMIUM_PATH=$(node -e "console.log(require('playwright-core').chromium.executablePath())")" >> "$GITHUB_ENV"
+      - run: npm test
+        working-directory: app
+      - run: npm run portable
+        working-directory: app
+      - name: Self-test the executable
+        run: |
+          mkdir unpacked
+          if [ "$RUNNER_OS" = Windows ]; then
+            "$SYSTEMROOT/System32/tar.exe" -xf dist/EpicGamesClaimer-${{ matrix.target }}.zip -C unpacked
+          else
+            tar -xzf dist/EpicGamesClaimer-${{ matrix.target }}.tar.gz -C unpacked
+          fi
+          unpacked/EpicGamesClaimer-${{ matrix.target }}/EpicGamesClaimer --self-test
+      - uses: actions/upload-artifact@v4
+        with:
+          name: EpicGamesClaimer-${{ matrix.target }}
+          path: |
+            dist/*.zip
+            dist/*.tar.gz
+          if-no-files-found: error
+
+  release:
+    needs: [ test, portable ]
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+      - run: gh release create "$GITHUB_REF_NAME" dist/* --repo "$GITHUB_REPOSITORY" --generate-notes
+        env:
+          GH_TOKEN: ${{ github.token }}

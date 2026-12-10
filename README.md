@@ -6,7 +6,23 @@ Un seul conteneur : le démon, le tableau de bord et un navigateur pilotable à 
 Images `linux/amd64` et `linux/arm64` : Linux, Windows et macOS (Docker Desktop, Intel ou
 Apple Silicon), NAS et Raspberry Pi 64 bits.
 
-## Démarrage
+## Version portable, sans Docker
+
+Une archive par système (Windows, macOS, Linux, en x64 et arm64) contenant un seul
+exécutable. Il utilise le Chrome, Edge ou Chromium déjà installé, dont la fenêtre s'affiche
+directement. Décompressez, lancez `EpicGamesClaimer`, connectez-vous une fois.
+Détails dans `LISEZMOI.txt`. L'outil ne travaille que tant qu'il est ouvert.
+
+Les archives sont jointes à chaque exécution de la CI, et à la page *Releases* pour les
+étiquettes `v*`. Pour construire celle de votre machine (Node 24) :
+
+```sh
+cd app
+npm ci
+npm run portable      # résultat dans dist/
+```
+
+## Démarrage avec Docker
 
 ```sh
 cp .env.example .env      # puis renseignez VNC_PASSWORD et DASHBOARD_PASSWORD

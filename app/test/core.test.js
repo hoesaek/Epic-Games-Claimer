@@ -3,6 +3,7 @@ import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { test } from 'node:test';
+import { findBrowser } from '../browser-path.js';
 import { parseFreeOffers } from '../feed.js';
 import { createRunner } from '../runner.js';
 import { nextRun, parseTimes } from '../schedule.js';
@@ -38,6 +39,15 @@ test('feed: keeps only offers that are free right now', () => {
         'https://store.epicgames.com/en-US/bundles/pack',
     ]);
     assert.equal(parseFreeOffers(feed(element()), new Date('2026-12-11T00:00:00Z')).length, 0);
+});
+
+test('browser: finds an installed one on each system', () => {
+    const only = (wanted) => (file) => file.replaceAll('\\', '/').endsWith(wanted);
+    const env = { ProgramFiles: 'C:/Program Files', 'ProgramFiles(x86)': 'C:/Program Files (x86)' };
+    assert.match(findBrowser('win32', env, only('msedge.exe')), /msedge\.exe$/);
+    assert.match(findBrowser('darwin', {}, only('Google Chrome')), /Google Chrome$/);
+    assert.equal(findBrowser('linux', {}, only('/usr/bin/chromium')), '/usr/bin/chromium');
+    assert.equal(findBrowser('linux', {}, () => false), undefined);
 });
 
 test('schedule: picks the next time, today or tomorrow', () => {

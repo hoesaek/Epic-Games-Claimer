@@ -2,3 +2,4 @@ node_modules/
 .env
 data/
 session_data/
+dist/

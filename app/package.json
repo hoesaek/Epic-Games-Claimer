@@ -6,12 +6,16 @@
   "main": "index.js",
   "scripts": {
     "start": "node index.js",
-    "test": "node --test"
+    "test": "node --test",
+    "portable": "node ../scripts/build-portable.mjs"
   },
   "engines": {
     "node": ">=22"
   },
   "dependencies": {
     "playwright-core": "1.65.2"
+  },
+  "devDependencies": {
+    "postject": "1.0.0-alpha.6"
   }
 }

@@ -22,13 +22,13 @@ export async function openBrowser(cfg, savedCookies = []) {
         executablePath: cfg.chromiumPath,
         headless: cfg.headless === true, // false in production: rendered in Xvfb, usable through noVNC
         viewport: null,
+        chromiumSandbox: cfg.sandbox === true,
         // Shutdown is handled by the app, which closes the browser cleanly to keep the login.
         handleSIGINT: false,
         handleSIGTERM: false,
         handleSIGHUP: false,
         locale: 'en-US', // the selectors below rely on English labels
         args: [
-            '--no-sandbox',
             '--disable-dev-shm-usage',
             '--password-store=basic',
             '--disable-blink-features=AutomationControlled',
@@ -38,9 +38,13 @@ export async function openBrowser(cfg, savedCookies = []) {
     });
     context.setDefaultTimeout(cfg.pageTimeout);
 
-    // Chromium drops session cookies on exit: restore them so the login survives restarts.
-    const sessionCookies = savedCookies.filter((cookie) => cookie.expires === -1);
-    if (sessionCookies.length) await context.addCookies(sessionCookies).catch(() => {});
+    // Restore what the profile no longer has: Chromium drops session cookies on exit, and
+    // cannot decrypt the others once a portable folder moved to another computer.
+    const identity = (cookie) => `${cookie.name}|${cookie.domain}|${cookie.path}`;
+    const present = new Set((await context.cookies()).map(identity));
+    const missing = savedCookies.filter((cookie) => !present.has(identity(cookie))
+        && (cookie.expires === -1 || cookie.expires === undefined || cookie.expires > Date.now() / 1000));
+    if (missing.length) await context.addCookies(missing).catch(() => {});
     await context.addCookies([
         { name: 'OptanonAlertBoxClosed', value: new Date(Date.now() - 5 * 86_400_000).toISOString(), domain: '.epicgames.com', path: '/' },
         { name: 'HasAcceptedAgeGates', value: 'USK:9007199254740991,general:18,EPIC SUGGESTED RATING:18', domain: 'store.epicgames.com', path: '/' },

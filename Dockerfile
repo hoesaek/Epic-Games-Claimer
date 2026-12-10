@@ -3,6 +3,7 @@ FROM node:24-trixie-slim
 LABEL org.opencontainers.image.source="https://github.com/hoesaek/Epic-Games-Claimer"
 
 ENV NODE_ENV=production \
+    IN_CONTAINER=1 \
     DATA_DIR=/data \
     DISPLAY=:99
 

@@ -447,16 +447,18 @@
                 ? 'Prochaine vérification : ' + new Date(status.nextRun).toLocaleString('fr-FR') : '';
             document.querySelectorAll('[data-action]').forEach((button) => { button.disabled = status.running; });
 
-            const vnc = location.protocol + '//' + location.hostname + ':' + status.novncPort
-                + '/vnc.html?autoconnect=1&resize=scale';
+            // Without noVNC (portable version) the browser window is already on screen.
+            const vnc = status.novncPort ? location.protocol + '//' + location.hostname + ':' + status.novncPort
+                + '/vnc.html?autoconnect=1&resize=scale' : null;
             $('attention').style.display = status.attention ? 'block' : 'none';
             $('attention-text').textContent = status.attention || '';
-            $('attention-link').href = vnc;
+            $('attention-link').hidden = !vnc;
+            if (vnc) $('attention-link').href = vnc;
 
             // The noVNC frame is only loaded while a run is going.
             const frame = $('live-view');
-            $('viewer-wrapper').style.display = status.running ? 'block' : 'none';
-            if (status.running && !frame.getAttribute('src')) frame.src = vnc;
+            $('viewer-wrapper').style.display = status.running && vnc ? 'block' : 'none';
+            if (status.running && vnc && !frame.getAttribute('src')) frame.src = vnc;
             if (!status.running && frame.getAttribute('src')) frame.removeAttribute('src');
         }
 

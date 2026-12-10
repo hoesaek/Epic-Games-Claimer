@@ -1,0 +1,21 @@
+Epic Games Claimer - version portable
+=====================================
+
+Il faut seulement Google Chrome, Microsoft Edge ou Chromium installé
+(Edge est déjà présent sur Windows). Docker et Node.js sont inutiles.
+
+1. Mettez ce dossier où vous voulez (pas dans "Program Files").
+2. Lancez EpicGamesClaimer (.exe sous Windows).
+   - Le tableau de bord s'ouvre : http://127.0.0.1:8080
+   - Une fenêtre de navigateur s'ouvre : connectez-vous à Epic Games, une seule fois.
+3. Laissez la fenêtre noire (console) ouverte ou réduite : la fermer arrête l'outil.
+
+Démarrage avec Windows : touche Windows+R, tapez shell:startup, puis déposez-y un
+raccourci vers EpicGamesClaimer.exe.
+
+L'exécutable n'est pas signé : Windows SmartScreen peut avertir au premier lancement.
+macOS : clic droit sur le fichier, puis "Ouvrir".
+
+Réglages : copiez ".env.example" en ".env".
+Vos données sont dans le dossier "data". Il contient votre session Epic :
+ne le partagez avec personne. Supprimez-le pour vous déconnecter.
