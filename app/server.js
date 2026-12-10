@@ -4,7 +4,7 @@ import fs from 'node:fs/promises';
 import http from 'node:http';
 
 const PAGE = new URL('./public/index.html', import.meta.url);
-const ACTIONS = { '/api/claim': 'manual', '/api/login': 'login', '/api/claim-all': 'catalog' };
+const ACTIONS = { '/api/claim': 'manual', '/api/resolve': 'resolve', '/api/claim-all': 'catalog' };
 const LOG_BACKLOG = 200;
 
 const digest = (value) => crypto.createHash('sha256').update(value).digest();
@@ -18,7 +18,8 @@ function authorized(request, password) {
     return crypto.timingSafeEqual(digest(given), digest(password));
 }
 
-export function createDashboard({ cfg, getStatus, getHistory, startRun }) {
+/** `commands`: other POST routes, each returning the message shown to the user. */
+export function createDashboard({ cfg, getStatus, getHistory, startRun, commands = {} }) {
     const clients = new Set();
     const backlog = [];
 
@@ -31,16 +32,18 @@ export function createDashboard({ cfg, getStatus, getHistory, startRun }) {
 
     const server = http.createServer(async (request, response) => {
         try {
-            const { pathname } = new URL(request.url, 'http://localhost');
-            if (pathname === '/api/health') return json(response, 200, { ok: true });
+            const { pathname, searchParams } = new URL(request.url, 'http://localhost');
+            // "app" lets a second launch recognise the instance already running.
+            if (pathname === '/api/health') return json(response, 200, { ok: true, app: 'epic-games-claimer' });
             if (!authorized(request, cfg.dashboardPassword)) {
                 response.writeHead(401, { 'www-authenticate': 'Basic realm="Epic Games Claimer", charset="UTF-8"' });
                 return response.end('Authentification requise');
             }
 
-            if (request.method === 'POST' && ACTIONS[pathname]) {
+            if (request.method === 'POST' && (ACTIONS[pathname] || commands[pathname])) {
                 // A custom header cannot be sent cross-site without a CORS preflight: blocks CSRF.
                 if (request.headers['x-requested-with'] !== 'dashboard') return json(response, 403, { success: false });
+                if (commands[pathname]) return json(response, 200, { success: true, message: await commands[pathname](searchParams) });
                 const started = startRun(ACTIONS[pathname]);
                 return json(response, started ? 202 : 409, {
                     success: started,

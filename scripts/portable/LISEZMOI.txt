@@ -1,21 +1,42 @@
 Epic Games Claimer - version portable
 =====================================
 
-Il faut seulement Google Chrome, Microsoft Edge ou Chromium installé
-(Edge est déjà présent sur Windows). Docker et Node.js sont inutiles.
+Ajoute tout seul à votre bibliothèque Epic les jeux offerts, puis tout le catalogue
+gratuit, puis les nouveautés. Docker et Node.js sont inutiles.
 
+Installation
+------------
 1. Mettez ce dossier où vous voulez (pas dans "Program Files").
-2. Lancez EpicGamesClaimer (.exe sous Windows).
-   - Le tableau de bord s'ouvre : http://127.0.0.1:8080
-   - Une fenêtre de navigateur s'ouvre : connectez-vous à Epic Games, une seule fois.
-3. Laissez la fenêtre noire (console) ouverte ou réduite : la fermer arrête l'outil.
+2. Lancez EpicGamesClaimer (.exe sous Windows). Rien ne s'affiche : c'est normal,
+   il tourne en arrière-plan.
+3. La première fois, une fenêtre de navigateur s'ouvre : connectez-vous à Epic Games.
+   Elle se ferme d'elle-même, et vous n'aurez plus rien à faire.
 
-Démarrage avec Windows : touche Windows+R, tapez shell:startup, puis déposez-y un
-raccourci vers EpicGamesClaimer.exe.
+Il démarre ensuite avec l'ordinateur et vérifie deux fois par jour, sans fenêtre.
+Une notification vous prévient quand un jeu est ajouté.
 
-L'exécutable n'est pas signé : Windows SmartScreen peut avertir au premier lancement.
-macOS : clic droit sur le fichier, puis "Ouvrir".
+Si Epic demande un captcha
+--------------------------
+Il ne peut pas être passé sans vous. Vous recevez une notification : cliquez dessus
+(ou ouvrez le tableau de bord), puis sur "Résoudre". Les captchas sont beaucoup plus
+fréquents derrière un VPN : excluez EpicGamesClaimer de votre VPN si vous en avez un.
 
-Réglages : copiez ".env.example" en ".env".
-Vos données sont dans le dossier "data". Il contient votre session Epic :
-ne le partagez avec personne. Supprimez-le pour vous déconnecter.
+Tableau de bord
+---------------
+Relancez EpicGamesClaimer pendant qu'il tourne, ou ouvrez http://127.0.0.1:8080
+Vous y trouverez l'historique, le journal, "Quitter l'application" et le réglage
+"Démarrer avec l'ordinateur".
+
+Navigateur
+----------
+Il utilise votre navigateur par défaut s'il est basé sur Chromium (Brave, Chrome,
+Edge, Vivaldi...), sinon un autre installé. Firefox et Safari ne peuvent pas être
+pilotés. Il a son propre profil : vos onglets et connexions habituels ne sont pas touchés.
+
+Divers
+------
+- L'exécutable n'est pas signé : Windows SmartScreen peut avertir au premier lancement.
+  macOS : clic droit sur le fichier, puis "Ouvrir".
+- Réglages : copiez ".env.example" en ".env".
+- Le dossier "data" contient votre session Epic : ne le partagez avec personne.
+  Supprimez-le pour vous déconnecter. Le journal est dans data/claimer.log.

@@ -71,6 +71,24 @@ await inject(executable, 'NODE_SEA_BLOB', await fs.readFile(blob), {
 });
 if (process.platform === 'darwin') execFileSync('codesign', ['--sign', '-', executable]);
 
+// Windows: mark the executable as a windowed program, so that it runs without a console.
+if (process.platform === 'win32') {
+    const file = await fs.open(executable, 'r+');
+    try {
+        const read = async (length, position) => {
+            const buffer = Buffer.alloc(length);
+            await file.read(buffer, 0, length, position);
+            return buffer;
+        };
+        const header = (await read(4, 0x3c)).readUInt32LE(0);
+        if ((await read(4, header)).toString('latin1') !== 'PE\0\0') throw new Error('en-tête PE introuvable');
+        // Optional header: after the signature (4 bytes) and the file header (20); Subsystem is at +68.
+        await file.write(Buffer.from([2, 0]), 0, 2, header + 24 + 68); // IMAGE_SUBSYSTEM_WINDOWS_GUI
+    } finally {
+        await file.close();
+    }
+}
+
 // 3. Package.
 await fs.copyFile(path.join(root, 'scripts', 'portable', 'LISEZMOI.txt'), path.join(folder, 'LISEZMOI.txt'));
 await fs.copyFile(path.join(root, 'scripts', 'portable', 'env.example'), path.join(folder, '.env.example'));

@@ -4,9 +4,15 @@ const path = require('node:path');
 const sea = require('node:sea');
 const { createRequire } = require('node:module');
 
+// There is no console to show an error in: it goes to the log file.
 function fail(error) {
+    try {
+        const data = path.join(path.dirname(process.execPath), 'data');
+        fs.mkdirSync(data, { recursive: true });
+        fs.appendFileSync(path.join(data, 'claimer.log'), `${new Date().toISOString()} ERREUR AU DÉMARRAGE ${error?.stack ?? error}\n`);
+    } catch { /* nothing more can be done */ }
     console.error(error);
-    setTimeout(() => process.exit(1), 30_000); // leave time to read it before the window closes
+    process.exit(1);
 }
 
 try {
@@ -27,6 +33,7 @@ try {
     }
 
     process.env.APP_HOME = home;
+    process.env.EGC_PORTABLE = '1';
     // The embedded script can only load built-ins; a file on disk loads normally.
     createRequire(path.join(target, 'launch.cjs'))('./launch.cjs')(fail);
 } catch (error) {

@@ -349,6 +349,18 @@
             color: #fde047;
         }
         #attention a { color: #fff; font-weight: 600; }
+        #attention button { margin-left: 0.75rem; padding: 0.4rem 0.9rem; font-size: 0.9rem; }
+
+        .app-footer {
+            display: flex;
+            gap: 1.5rem;
+            justify-content: center;
+            align-items: center;
+            color: var(--text-muted);
+            font-size: 0.85rem;
+            padding: 0 2rem 3rem;
+        }
+        .app-footer button { padding: 0.4rem 0.9rem; font-size: 0.85rem; }
 
         #viewer-wrapper {
             display: none;
@@ -371,11 +383,11 @@
         <h1>Epic Games Claimer</h1>
         <div id="user-display">Chargement...</div>
         <div id="next-run"></div>
-        <div id="attention" role="alert"><span id="attention-text"></span> <a id="attention-link" target="_blank" rel="noopener">Ouvrir le navigateur en plein écran</a></div>
+        <div id="attention" role="alert"><span id="attention-text"></span> <a id="attention-link" target="_blank" rel="noopener">Ouvrir le navigateur en plein écran</a><button class="btn-manual btn-primary" id="resolve-now" data-action="/api/resolve">Résoudre</button></div>
 
         <div class="actions">
             <button class="btn-manual btn-primary" data-action="/api/claim">Vérifier maintenant</button>
-            <button class="btn-manual" data-action="/api/login">Se connecter</button>
+            <button class="btn-manual" data-action="/api/resolve" title="Ouvre une fenêtre pour se connecter ou passer un captcha">Connexion / captcha</button>
             <button class="btn-manual" data-action="/api/claim-all">Récupérer le catalogue gratuit</button>
         </div>
     </header>
@@ -419,6 +431,11 @@
         </div>
     </div>
 
+    <footer class="app-footer" id="app-footer" hidden>
+        <label id="autostart-row" hidden><input type="checkbox" id="autostart"> Démarrer avec l'ordinateur</label>
+        <button class="btn-manual" id="quit">Quitter l'application</button>
+    </footer>
+
     <div id="notification" class="notification"></div>
 
     <script>
@@ -450,9 +467,16 @@
             // Without noVNC (portable version) the browser window is already on screen.
             const vnc = status.novncPort ? location.protocol + '//' + location.hostname + ':' + status.novncPort
                 + '/vnc.html?autoconnect=1&resize=scale' : null;
-            $('attention').style.display = status.attention ? 'block' : 'none';
-            $('attention-text').textContent = status.attention || '';
-            $('attention-link').hidden = !vnc;
+            // attention: to do now in the open window; needsHuman: waiting for the user.
+            const message = status.attention || status.needsHuman;
+            $('attention').style.display = message ? 'block' : 'none';
+            $('attention-text').textContent = message || '';
+            $('attention-link').hidden = !vnc || !status.attention;
+            $('resolve-now').hidden = status.running || !status.needsHuman;
+
+            $('app-footer').hidden = !status.desktop;
+            $('autostart-row').hidden = status.autostart === null || status.autostart === undefined;
+            $('autostart').checked = status.autostart === true;
             if (vnc) $('attention-link').href = vnc;
 
             // The noVNC frame is only loaded while a run is going.
@@ -523,14 +547,19 @@
             setTimeout(() => notification.classList.remove('show'), 4000);
         }
 
-        document.querySelectorAll('[data-action]').forEach((button) => button.addEventListener('click', async () => {
+        async function post(url) {
             try {
-                const response = await fetch(button.dataset.action, { method: 'POST', headers: { 'X-Requested-With': 'dashboard' } });
+                const response = await fetch(url, { method: 'POST', headers: { 'X-Requested-With': 'dashboard' } });
                 showNotification((await response.json()).message || 'Erreur côté serveur.');
             } catch {
                 showNotification('Serveur injoignable.');
             }
-        }));
+        }
+        document.querySelectorAll('[data-action]').forEach((button) => button.addEventListener('click', () => post(button.dataset.action)));
+        $('autostart').addEventListener('change', (event) => post('/api/autostart?enabled=' + (event.target.checked ? '1' : '0')));
+        $('quit').addEventListener('click', () => {
+            if (confirm("Arrêter Epic Games Claimer ? Il ne récupérera plus rien jusqu'au prochain démarrage.")) post('/api/quit');
+        });
 
         fetchHistory();
     </script>

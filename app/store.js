@@ -45,6 +45,17 @@ export async function openStore(dataDir) {
             return game.attempts >= MAX_ATTEMPTS ? null : 1;
         },
         get lastVisit() { return state.lastVisit ?? 0; },
+        /** A step only the user can do (captcha), waiting for them. */
+        get needsHuman() { return state.needsHuman ?? null; },
+        async setNeedsHuman(message) {
+            state.needsHuman = message;
+            await writeJson(stateFile, state);
+        },
+        get autostart() { return state.autostart ?? true; },
+        async setAutostart(enabled) {
+            state.autostart = enabled;
+            await writeJson(stateFile, state);
+        },
         async touch() {
             state.lastVisit = Date.now();
             await writeJson(stateFile, state);

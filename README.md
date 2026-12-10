@@ -9,9 +9,19 @@ Apple Silicon), NAS et Raspberry Pi 64 bits.
 ## Version portable, sans Docker
 
 Une archive par système (Windows, macOS, Linux, en x64 et arm64) contenant un seul
-exécutable. Il utilise le Chrome, Edge ou Chromium déjà installé, dont la fenêtre s'affiche
-directement. Décompressez, lancez `EpicGamesClaimer`, connectez-vous une fois.
-Détails dans `LISEZMOI.txt`. L'outil ne travaille que tant qu'il est ouvert.
+exécutable. Lancez-le : il tourne en arrière-plan, sans fenêtre.
+
+- **Première fois :** une fenêtre de votre navigateur s'ouvre pour vous connecter à Epic,
+  puis se ferme. C'est la seule.
+- **Ensuite :** navigateur invisible, deux passages par jour, démarrage avec la session
+  (`AUTOSTART`), notification à chaque jeu ajouté.
+- **Captcha :** Epic peut en demander un, surtout derrière un VPN. Il n'est jamais contourné :
+  une notification vous invite à cliquer sur « Résoudre », qui ouvre une fenêtre.
+- **Tableau de bord :** relancer l'exécutable ou ouvrir <http://127.0.0.1:8080> (historique,
+  journal, démarrage automatique, « Quitter »). Journal aussi dans `data/claimer.log`.
+
+Il utilise le navigateur par défaut s'il est basé sur Chromium (Brave, Chrome, Edge,
+Vivaldi), sinon un autre installé, avec un profil séparé. Détails dans `LISEZMOI.txt`.
 
 Les archives sont jointes à chaque exécution de la CI, et à la page *Releases* pour les
 étiquettes `v*`. Pour construire celle de votre machine (Node 24) :
@@ -67,6 +77,7 @@ docker run -d --name epic-claimer --restart unless-stopped \
 - Seul le bouton **Get** est cliqué : un article payant n'est jamais commandé.
 - Si Epic demande un captcha ou un code parental, vous êtes prévenu (tableau de bord et
   `NOTIFY_URL`) et vous le validez vous-même dans la vue en direct. Rien n'est contourné.
+  Les captchas sont bien plus fréquents derrière un VPN.
 - Une série s'arrête si un captcha reste sans réponse ou après trois échecs de suite.
 
 ## Dépannage
