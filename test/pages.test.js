@@ -201,7 +201,9 @@ describe('store pages', { skip: !executable && 'aucun navigateur Chromium' }, ()
 
     test('Epic product page: current and previous layouts, age gate, silent confirmation', async () => {
         for (const id of ['normal', 'legacy', 'age', 'silent']) {
-            const outcome = await epic.claim(page, offer(id), background).catch((error) => ({ error: error.message, url: page.url() }));
+            const t0 = Date.now(); // on failure: the page's buttons, to see what was on screen
+            const outcome = await epic.claim(page, offer(id), background).catch(async (error) => ({ error: error.message, url: page.url(), ms: Date.now() - t0,
+                body: (await page.evaluate(() => [...document.querySelectorAll('button')].map((b) => `${b.outerHTML.slice(0, 120)} visible=${b.checkVisibility()}`).join(' | ')).catch((e) => 'eval: ' + e.message)) }));
             assert.deepEqual(outcome, { status: 'claimed' }, id);
         }
     });
