@@ -20,7 +20,6 @@ try {
     const runtime = path.join(home, 'data', 'runtime');
     const target = path.join(runtime, sea.getAsset('build-id', 'utf8'));
     const marker = path.join(target, '.complete');
-
     if (!fs.existsSync(marker)) {
         fs.rmSync(runtime, { recursive: true, force: true }); // drop older versions
         for (const key of sea.getAssetKeys()) {
@@ -31,9 +30,10 @@ try {
         }
         fs.writeFileSync(marker, '');
     }
-
     process.env.APP_HOME = home;
     process.env.EGC_PORTABLE = '1';
+    const tray = path.join(target, 'tray', 'EpicGamesClaimerTray.exe');
+    if (fs.existsSync(tray)) process.env.EGC_TRAY = tray;
     // The embedded script can only load built-ins; a file on disk loads normally.
     createRequire(path.join(target, 'launch.cjs'))('./launch.cjs')(fail);
 } catch (error) {

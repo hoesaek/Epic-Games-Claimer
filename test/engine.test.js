@@ -1,0 +1,215 @@
+// The engine with fake stores and browser: what runs where (invisible or in a window), and
+// what the user is told, and when.
+import assert from 'node:assert/strict';
+import fs from 'node:fs/promises';
+import os from 'node:os';
+import path from 'node:path';
+import { test } from 'node:test';
+import { createEngine } from '../src/engine.js';
+import { openSettings } from '../src/settings.js';
+import { openStore } from '../src/store.js';
+
+const BLOCKED = { status: 'failed', detail: 'captcha demandé', blocked: true };
+
+async function setup(settingsChanges = {}) {
+    const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'egc-engine-'));
+    const store = await openStore(dir);
+    const settings = await openSettings(dir);
+    await settings.update({ epicCatalog: false, ...settingsChanges });
+    const calls = { opened: [], claims: [], remote: [], logins: [] };
+    const state = {
+        epic: { user: 'Testeur', offers: [], catalog: [], results: {}, owned: new Set(), nextStart: null },
+        steam: { user: null, offers: [], results: {}, owned: new Set() },
+    };
+    const later = [];
+    const fake = (name, label) => ({
+        name,
+        label,
+        discover: async () => ({
+            offers: state[name].offers.map((id) => ({ store: name, id, title: id, kind: name === 'epic' ? 'giveaway' : 'promo', url: `https://${name}/${id}` })),
+            nextStart: state[name].nextStart,
+        }),
+        checkLogin: async () => state[name].user,
+        waitForLogin: async (page, deps) => {
+            calls.logins.push(name);
+            await deps.askHuman(`Connectez-vous à ${label}`);
+            state[name].user = 'Nouveau';
+            return 'Nouveau';
+        },
+        claim: async (page, item, deps) => {
+            calls.claims.push(`${item.id}:${deps.interactive ? 'fenêtre' : 'invisible'}`);
+            return state[name].results[item.id] ?? { status: 'claimed' };
+        },
+        isOwned: async (page, item) => state[name].owned.has(item.id),
+        checkoutLink: (item) => `https://checkout.${name}/${item.id}`,
+        ...(name === 'epic' ? {
+            discoverCatalog: async (page, { limit, priority }) => ({
+                items: state.epic.catalog.filter((id) => priority(id) !== null).slice(0, limit)
+                    .map((id) => ({ store: 'epic', id, title: id, kind: 'catalog', url: `https://epic/${id}` })),
+                seen: state.epic.catalog.length,
+            }),
+        } : {}),
+    });
+    const engine = createEngine({
+        cfg: { dashboardUrl: 'http://127.0.0.1:8080', claimPause: [0, 0] },
+        settings,
+        store,
+        log: () => {},
+        stores: { epic: fake('epic', 'Epic Games'), steam: fake('steam', 'Steam') },
+        openBrowser: async ({ headless }) => {
+            calls.opened.push(headless ? 'invisible' : 'fenêtre');
+            return { pages: () => [{}], cookies: async () => [], close: async () => {} };
+        },
+        isWindowClosed: () => false,
+        notifier: { send: async (event) => { calls.remote.push(event); return []; } },
+        // Long delays (link verification, release) are kept to be fired by hand.
+        timers: {
+            setTimeout: (fn, ms) => (ms > 1000 ? later.push({ fn, ms }) : setTimeout(fn, ms)),
+            clearTimeout: () => {},
+            setInterval: () => 0,
+            clearInterval: () => {},
+        },
+    });
+    const check = async () => { await engine.check(); await engine.done; };
+    const run = async (mode, options) => { engine.start(mode, options); await engine.done; };
+    const notes = () => { const all = []; for (let n = engine.takeNote(); n; n = engine.takeNote()) all.push(n); return all; };
+    return { engine, store, settings, calls, state, later, check, run, notes };
+}
+
+test('a new giveaway is claimed invisibly; the user hears of it when back at the PC', async () => {
+    const { engine, calls, state, check, notes, store } = await setup();
+    state.epic.offers = ['jeu-offert'];
+    await check();
+    assert.deepEqual(calls.opened, ['invisible']);
+    assert.deepEqual(calls.claims, ['jeu-offert:invisible']);
+    assert.equal(store.get('epic', 'jeu-offert').status, 'claimed');
+    assert.equal(calls.remote[0].title, 'Ajouté : jeu-offert');
+    assert.deepEqual(notes(), [], 'away: no Windows notification yet');
+
+    engine.reportIdle(3);
+    assert.deepEqual(notes().map((n) => n.title), ['1 jeu ajouté pendant votre absence']);
+
+    await check();
+    assert.equal(calls.opened.length, 1, 'nothing new: no browser');
+});
+
+test('a captcha never waits: the game is put aside, the phone gets the checkout link at once', async () => {
+    const { engine, calls, state, check, notes, store } = await setup();
+    state.epic.offers = ['captcha'];
+    state.epic.results.captcha = BLOCKED;
+    await check();
+    assert.equal(store.get('epic', 'captcha').status, 'needs-you');
+    assert.equal(store.get('epic', 'captcha').attempts, 0, 'not counted against the game');
+    assert.deepEqual(calls.remote.map((e) => [e.type, e.url]), [['needs-you', 'https://checkout.epic/captcha']]);
+    assert.deepEqual(notes(), []);
+
+    engine.reportIdle(5); // the user sits down
+    const [note] = notes();
+    assert.equal(note.title, 'captcha est gratuit');
+    assert.equal(note.url, 'http://127.0.0.1:8080/go/epic%3Acaptcha', 'one click: checkout in their own browser');
+
+    engine.reportIdle(500);
+    engine.reportIdle(2);
+    assert.deepEqual(notes(), [], 'not repeated every time they come back');
+    await check();
+    assert.equal(calls.remote.length, 1, 'the phone is told once');
+    assert.deepEqual(calls.claims, ['captcha:invisible'], 'not retried right away');
+});
+
+test('several games waiting: one window gets them all', async () => {
+    const { engine, calls, state, check, notes, run, store } = await setup();
+    state.epic.offers = ['a', 'b'];
+    state.epic.results.a = BLOCKED;
+    engine.reportIdle(0);
+    await check();
+    assert.deepEqual(calls.claims, ['a:invisible'], 'the series stops at the first captcha');
+    assert.equal(notes().at(-1).title, 'a est gratuit');
+    // b is still pending; the next pass would try it. Make it need the user too:
+    state.epic.results.b = BLOCKED;
+    await run('background');
+    engine.remind({ force: true });
+    const note = notes().at(-1);
+    assert.deepEqual([note.title, note.action], ['2 jeux gratuits à récupérer', '/api/resolve']);
+
+    state.epic.results = {};
+    await run('resolve');
+    assert.equal(calls.opened.at(-1), 'fenêtre');
+    assert.deepEqual(calls.claims.slice(-2), ['a:fenêtre', 'b:fenêtre']);
+    assert.deepEqual(['a', 'b'].map((id) => store.get('epic', id).status), ['claimed', 'claimed']);
+    assert.equal(engine.attention().count, 0);
+});
+
+test('the one-click link: the library is checked a few minutes later', async () => {
+    const { engine, state, check, later, store } = await setup();
+    state.epic.offers = ['lien'];
+    state.epic.results.lien = BLOCKED;
+    await check();
+    engine.opened('epic:lien');
+    assert.deepEqual(later.map((t) => t.ms), [60_000, 180_000, 600_000]);
+    state.epic.owned.add('lien'); // the user clicked "Place Order"
+    later[0].fn();
+    await engine.done;
+    assert.equal(store.get('epic', 'lien').status, 'claimed');
+});
+
+test('signed out: told when at the PC, then one window to sign in and claim', async () => {
+    const { engine, calls, state, check, notes, run, store } = await setup();
+    state.epic.user = null;
+    state.epic.offers = ['jeu'];
+    await check();
+    assert.deepEqual(calls.claims, []);
+    assert.equal(calls.remote[0].type, 'login');
+    engine.reportIdle(1);
+    const [note] = notes();
+    assert.deepEqual([note.title, note.action], ['Connexion Epic Games requise', '/api/resolve']);
+
+    await run('resolve');
+    assert.deepEqual(calls.logins, ['epic']);
+    assert.deepEqual(calls.claims, ['jeu:fenêtre']);
+    assert.equal(store.account('epic'), 'Nouveau');
+    assert.equal(engine.attention().count, 0);
+});
+
+test('Steam: offers seen before signing in are claimed once signed in', async () => {
+    const { calls, state, check, run, store } = await setup();
+    state.steam.offers = ['204450'];
+    await check();
+    assert.equal(store.get('steam', '204450').status, 'pending');
+    await run('resolve');
+    assert.deepEqual(calls.logins, ['steam']);
+    assert.equal(store.get('steam', '204450').status, 'claimed');
+});
+
+test('catalog: a few games per day, paused until tomorrow at the first captcha', async () => {
+    const { calls, state, check, run, store } = await setup({ epicCatalog: true, catalogPerDay: 3 });
+    state.epic.catalog = ['c1', 'c2', 'c3', 'c4', 'c5'];
+    await check();
+    assert.deepEqual(calls.claims, ['c1:invisible', 'c2:invisible', 'c3:invisible']);
+    assert.deepEqual(calls.remote.map((e) => [e.title, e.text]), [['3 jeux du catalogue gratuit ajoutés', 'c1, c2, c3']], 'one message per pass');
+    await store.setCatalog('epic', { lastPass: '2000-01-01T00:00:00Z' });
+    await check();
+    assert.equal(calls.claims.length, 3, 'daily budget used');
+
+    await store.setCatalog('epic', { day: '2000-01-01', lastPass: '2000-01-01T00:00:00Z' }); // a new day
+    state.epic.results.c5 = BLOCKED;
+    await check();
+    assert.deepEqual(calls.claims.slice(3), ['c4:invisible', 'c5:invisible']);
+    assert.equal(store.get('epic', 'c5').status, 'waiting');
+    assert.ok(new Date(store.catalog('epic').pausedUntil) > new Date());
+
+    state.epic.results = {};
+    await run('resolve');
+    assert.deepEqual(calls.claims.slice(5), ['c5:fenêtre']);
+    assert.equal(store.get('epic', 'c5').status, 'claimed');
+});
+
+test('three failures in a row end the series; the release time is scheduled', async () => {
+    const { calls, state, check, later, store } = await setup();
+    state.epic.offers = ['f1', 'f2', 'f3', 'f4'];
+    for (const id of state.epic.offers) state.epic.results[id] = { status: 'failed', detail: 'refus' };
+    state.epic.nextStart = new Date(Date.now() + 3_600_000);
+    await check();
+    assert.deepEqual(calls.claims, ['f1:invisible', 'f2:invisible', 'f3:invisible']);
+    assert.equal(store.get('epic', 'f1').attempts, 1);
+    assert.ok(later.some((t) => t.ms > 3_600_000 && t.ms < 3_700_000), 'a check right after the release');
+});

@@ -1,0 +1,368 @@
+// Epic Games Store: weekly and mystery giveaways (public feed), the free catalog, and the
+// claim itself. Checked against the live store in December 2026.
+import { goto, onScreen, sleep, visible, WindowClosed } from '../browser.js';
+
+export const name = 'epic';
+export const label = 'Epic Games';
+const FREE_GAMES_URL = 'https://store.epicgames.com/en-US/free-games';
+const LOGIN_URL = `https://www.epicgames.com/id/login?lang=en-US&noHostRedirect=true&redirectUrl=${encodeURIComponent(FREE_GAMES_URL)}`;
+const FEED_URL = 'https://store-site-backend-static.ak.epicgames.com/freeGamesPromotions';
+
+// Main button of a product page ("Get", "In Library"). Class names are hashed: match a part.
+const CTA = 'button[data-testid="purchase-cta-button"], button[class*="BuyButton"]';
+// What only a human may answer: hCaptcha ("talon") challenges and the parental PIN.
+const HUMAN_CHECK = '[id^="talon_container"], iframe[src*="hcaptcha.com"][src*="frame=challenge"], .payment-pin-code';
+const ORDER = ['Place Order', 'Add to library']
+    .map((text) => `button:has-text("${text}"):not(:has(.payment-loading--loading))`).join(', ');
+const owned = (text) => /in library|owned/i.test(text);
+
+export const cookies = [
+    { name: 'OptanonAlertBoxClosed', value: new Date(Date.now() - 5 * 86_400_000).toISOString(), domain: '.epicgames.com', path: '/' },
+    { name: 'HasAcceptedAgeGates', value: 'USK:9007199254740991,general:18,EPIC SUGGESTED RATING:18', domain: 'store.epicgames.com', path: '/' },
+];
+
+/** Opens the checkout of an offer directly: the "one-click" link sent to the user. */
+export const checkoutLink = (item) => (item.namespace && item.offerId
+    ? `https://store.epicgames.com/purchase?offers=1-${item.namespace}-${item.offerId}`
+    : item.url);
+
+/** Giveaways free right now, and when the next ones start (mystery games included). */
+export function parseFeed(feed, now = new Date()) {
+    const elements = feed?.data?.Catalog?.searchStore?.elements ?? [];
+    const free = (groups) => (groups ?? []).flatMap((group) => group.promotionalOffers ?? [])
+        .filter((offer) => offer.discountSetting?.discountPercentage === 0);
+    const offers = [];
+    const starts = [];
+    for (const element of elements) {
+        for (const offer of free(element.promotions?.upcomingPromotionalOffers)) {
+            if (new Date(offer.startDate) > now) starts.push(new Date(offer.startDate));
+        }
+        const active = free(element.promotions?.promotionalOffers)
+            .find((offer) => new Date(offer.startDate) <= now && now < new Date(offer.endDate));
+        if (!active || element.price?.totalPrice?.discountPrice !== 0) continue;
+        const slug = element.offerMappings?.find((m) => m.pageType === 'productHome')?.pageSlug
+            || element.offerMappings?.[0]?.pageSlug
+            || element.catalogNs?.mappings?.[0]?.pageSlug
+            || element.productSlug?.replace(/\/home$/, '')
+            || element.urlSlug;
+        if (!slug || slug === '[]') continue;
+        const image = (type) => element.keyImages?.find((key) => key.type === type)?.url;
+        offers.push({
+            store: name,
+            id: slug.split('/').pop(), // same id as in the catalog
+            kind: 'giveaway',
+            title: element.title,
+            url: `https://store.epicgames.com/en-US/${element.offerType === 'BUNDLE' ? 'bundles' : 'p'}/${slug}`,
+            cover: image('OfferImageTall') || image('Thumbnail') || image('OfferImageWide') || null,
+            namespace: element.namespace,
+            offerId: element.id,
+            ends: new Date(active.endDate).toISOString(),
+        });
+    }
+    starts.sort((a, b) => a - b);
+    return { offers, nextStart: starts[0] ?? null };
+}
+
+export async function discover(settings, { fetchImpl = fetch } = {}) {
+    const url = `${FEED_URL}?locale=en-US&country=${settings.country}&allowCountries=${settings.country}`;
+    const response = await fetchImpl(url, { signal: AbortSignal.timeout(30_000) });
+    if (!response.ok) throw new Error(`liste des jeux offerts inaccessible (HTTP ${response.status})`);
+    return parseFeed(await response.json());
+}
+
+/**
+ * Display name when signed in, null when signed out. Throws if the store does not show. The
+ * attribute is filled in by a script, and the page may still be renewing the session.
+ */
+async function readUser(page, timeout, settle = 8000) {
+    const nav = page.locator('egs-navigation');
+    await nav.waitFor({ state: 'attached', timeout });
+    const deadline = Date.now() + settle;
+    while (Date.now() < deadline) {
+        if (await nav.getAttribute('isloggedin', { timeout: 1000 }).catch(() => null) === 'true') {
+            return await nav.getAttribute('displayname', { timeout: 1000 }).catch(() => null) || 'Compte Epic';
+        }
+        if (page.isClosed()) throw new WindowClosed();
+        await sleep(500);
+    }
+    return null;
+}
+
+/**
+ * User name, null when signed out, undefined when Epic shows a security check instead.
+ * Access tokens only last 8 hours: when the store shows a signed-out page but the "remember
+ * me" cookie is there, Epic's login page renews the session by itself and comes back.
+ */
+export async function checkLogin(page, { cfg }) {
+    await goto(page, FREE_GAMES_URL);
+    let user;
+    try {
+        user = await readUser(page, cfg.pageTimeout);
+    } catch {
+        if (page.isClosed()) throw new WindowClosed();
+        return undefined;
+    }
+    if (user) return user;
+    const remembered = (await page.context().cookies('https://www.epicgames.com')).some((cookie) => cookie.name === 'EPIC_SSO_RM');
+    if (!remembered) return null;
+    await goto(page, LOGIN_URL);
+    const deadline = Date.now() + 20_000;
+    while (Date.now() < deadline) {
+        await sleep(cfg.pollInterval);
+        if (page.isClosed()) throw new WindowClosed();
+        if (new URL(page.url()).hostname === 'store.epicgames.com') return readUser(page, cfg.pageTimeout).catch(() => null);
+    }
+    return null;
+}
+
+/** In a visible window: waits for the user to pass a security check and to sign in. */
+export async function waitForLogin(page, deps) {
+    const { cfg, log, askHuman } = deps;
+    let user = await checkLogin(page, deps);
+    if (user === undefined) {
+        await askHuman('Epic affiche une vérification de sécurité : validez-la dans la fenêtre.');
+        user = await readUser(page, cfg.captchaTimeout).catch(() => {
+            if (page.isClosed()) throw new WindowClosed();
+            throw new Error('la boutique Epic reste inaccessible (vérification non validée)');
+        });
+    }
+    if (user) return user;
+    await askHuman('Connectez-vous à Epic Games dans la fenêtre ouverte.');
+    await goto(page, LOGIN_URL);
+    const deadline = Date.now() + cfg.loginTimeout;
+    while (Date.now() < deadline) {
+        await sleep(cfg.pollInterval);
+        if (page.isClosed()) throw new WindowClosed();
+        const url = new URL(page.url());
+        if (url.hostname === 'store.epicgames.com') {
+            user = await readUser(page, cfg.pageTimeout).catch(() => null);
+            if (user) {
+                log('SUCCESS', `Connecté à Epic Games (${user}).`);
+                return user;
+            }
+        } else if (url.hostname === 'www.epicgames.com' && !url.pathname.startsWith('/id/')) {
+            await goto(page, FREE_GAMES_URL).catch(() => {}); // Epic sometimes lands on account pages
+        }
+    }
+    throw new Error('délai de connexion à Epic dépassé');
+}
+
+async function passAgeGate(page) {
+    if (await page.locator('[data-testid="AgeSelect"]').count()) {
+        for (const [field, value] of [['month', '01'], ['day', '01'], ['year', '1987']]) {
+            await page.locator(`#${field}_toggle`).click();
+            await page.locator(`#${field}_menu li:has-text("${value}")`).click();
+        }
+    }
+    await page.locator('button:has-text("Continue")').first().click({ delay: 100 });
+}
+
+/** Opens a product page and returns its main button with its lower-cased label. */
+async function openProduct(page, url, cfg) {
+    await goto(page, url);
+    const cta = page.locator(CTA).first();
+    let ageGateTries = 0;
+    let lastAgeGate = 0;
+    const deadline = Date.now() + cfg.pageTimeout;
+    while (Date.now() < deadline) {
+        if (page.isClosed()) throw new WindowClosed();
+        if (await visible(cta)) {
+            const text = (await cta.innerText().catch(() => '')).trim().toLowerCase();
+            if (text && !text.startsWith('loading')) return { cta, label: text };
+        } else if (ageGateTries < 3 && Date.now() - lastAgeGate > 2000 && await visible(page.locator('button:has-text("Continue")'))) {
+            ageGateTries++;
+            lastAgeGate = Date.now();
+            await passAgeGate(page).catch(() => {});
+        }
+        await sleep(cfg.pollInterval);
+    }
+    throw new Error('bouton « Get » introuvable sur la page du jeu');
+}
+
+async function describe(page, item) {
+    if (item.cover && item.title && item.kind === 'giveaway') return;
+    const found = await page.evaluate(() => ({
+        title: document.querySelector('h1')?.textContent.trim(),
+        cover: document.querySelector('meta[property="og:image"]')?.content,
+    })).catch(() => ({}));
+    if (found.title) item.title = found.title;
+    if (found.cover) item.cover = found.cover;
+}
+
+const amount = (text) => Number(text.replace(/[.,]\d{2}$/, '').replace(/\D/g, '')) + Number(text.slice(-2));
+/**
+ * Last safeguard before ordering. When the checkout states a total (and maybe a subtotal
+ * or a tax), each must be zero; a struck-through original price is ignored. Without any
+ * label, every amount on it must be zero.
+ */
+export function looksFree(text) {
+    const labelled = [...text.matchAll(/\b(?:sub)?total\b|\bvat\b|\btax(?:es)?\b/gi)].flatMap((match) => {
+        const after = text.slice(match.index + match[0].length).replace(/^[^\d]*?\(\d+(?:[.,]\d+)?\s?%\)/, '');
+        const found = /^[^\d\n]{0,20}(\d[\d\s.,]*?[.,]\d{2})(?!\d)/.exec(after);
+        return found ? [amount(found[1])] : [];
+    });
+    if (labelled.length) return labelled.every((value) => value === 0);
+    const all = [...text.matchAll(/(\d[\d\s.,]*?[.,]\d{2})(?!\d)/g)].map((m) => amount(m[1]));
+    return all.length ? all.every((value) => value === 0) : /this is free/i.test(text);
+}
+
+/**
+ * Drives a checkout (in a frame of the product page, or the checkout page itself) until
+ * Epic confirms, refuses, or time runs out. Without a human at hand (`interactive` false)
+ * a captcha ends the attempt at once.
+ */
+async function checkout(page, deps, isOwnedNow = async () => false) {
+    const { cfg, log, askHuman, interactive, humanDone = () => {} } = deps;
+    let deadline = Date.now() + cfg.orderTimeout;
+    let asked = false;
+    let ordered = 0;
+    let lastError = '';
+    let actionable = false;
+
+    while (Date.now() < deadline) {
+        if (page.isClosed()) throw new WindowClosed();
+        const size = await page.evaluate(() => [innerWidth, innerHeight]).catch(() => [1280, 800]);
+        let human = false;
+        let agree = null;
+        let order = null;
+        for (const frame of page.frames()) {
+            if (frame.url().includes('hcaptcha.com')) continue;
+            if (await frame.locator('text=/Thanks for your order|Thank you for your order/i').count().catch(() => 0)) return { status: 'claimed' };
+            if (await visible(frame.locator('text=/already own|already in your library/i'))) return { status: 'owned' };
+            if (await visible(frame.locator('text=unavailable in your region'))) return { status: 'unavailable' };
+            const errors = frame.locator('.payment__errors, .payment-alert--error');
+            if (await visible(errors)) lastError = (await errors.first().innerText().catch(() => '')).trim();
+            if (await onScreen(frame.locator(HUMAN_CHECK), size)) human = true;
+            const accept = frame.locator('button:has-text("I Accept"), button:has-text("I Agree")');
+            if (!agree && await visible(accept)) agree = accept.first();
+            const button = frame.locator(ORDER);
+            if (!order && await visible(button) && await button.first().isEnabled().catch(() => false)) order = { button: button.first(), frame };
+        }
+        if (human || agree || order) actionable = true;
+        if (ordered && !human && await isOwnedNow()) return { status: 'claimed' };
+
+        if (human) {
+            if (!interactive) return { status: 'failed', detail: 'captcha demandé par Epic', blocked: true };
+            if (!asked) {
+                asked = true;
+                deadline = Date.now() + cfg.captchaTimeout;
+                await askHuman('Epic demande une vérification (captcha) : faites-la dans la fenêtre.');
+            }
+        } else if (agree) {
+            humanDone();
+            await sleep(cfg.pollInterval); // let the animation end
+            await agree.click().catch(() => {});
+        } else if (order && Date.now() - ordered > 20_000) {
+            humanDone();
+            if (!looksFree(await order.frame.locator('body').innerText().catch(() => ''))) {
+                return { status: 'failed', detail: 'la commande ne semble pas gratuite : rien n’a été validé', refused: true };
+            }
+            const checkbox = order.frame.locator('.payment-checkbox input[type="checkbox"], input[type="checkbox"]');
+            if (await checkbox.count().catch(() => 0)) await checkbox.first().check({ force: true }).catch(() => {});
+            await order.button.click({ delay: 20 }).catch(() => {});
+            ordered = Date.now();
+            deadline = Math.min(deadline, ordered + cfg.orderTimeout);
+            log('DEBUG', 'Commande gratuite envoyée.');
+        } else if (asked && !ordered) {
+            humanDone();
+        } else if (!actionable && Date.now() > deadline - cfg.orderTimeout + cfg.pageTimeout / 2) {
+            break; // nothing to act on: not a checkout
+        }
+        await sleep(cfg.pollInterval);
+    }
+    return { status: 'failed', detail: lastError || (asked ? 'vérification non effectuée' : ordered ? 'pas de confirmation' : 'commande introuvable'), blocked: asked, ordered: Boolean(ordered), actionable };
+}
+
+/** Whether the account owns the item, read on its product page. */
+export async function isOwned(page, item, { cfg }) {
+    const { label: text } = await openProduct(page, item.url, cfg);
+    return owned(text);
+}
+
+async function claimFromProductPage(page, item, deps) {
+    const { cfg, log } = deps;
+    const { cta, label: text } = await openProduct(page, item.url, cfg);
+    await describe(page, item);
+    if (owned(text)) return { status: 'owned' };
+    if (text.includes('requires base game')) return { status: 'unavailable', detail: 'jeu de base requis' };
+    // Only "Get" is ever clicked, so a paid item can never be ordered.
+    if (text !== 'get') return { status: 'failed', detail: `bouton inattendu « ${text} »` };
+    if (cfg.dryRun) return { status: 'skipped' };
+    await cta.click({ delay: 20 });
+    const optional = (selector, action) => page.locator(selector).first().waitFor({ timeout: 8000 }).then(action).catch(() => {});
+    optional('button:has-text("Continue")', () => page.locator('button:has-text("Continue")').first().click());
+    optional('button:has-text("Yes, buy now")', () => page.locator('button:has-text("Yes, buy now")').click());
+    optional('input#agree', async () => {
+        log('DEBUG', 'Acceptation du contrat de licence.');
+        await page.locator('input#agree').check();
+        await page.locator('button:has-text("Accept")').click();
+    });
+    const readLabel = async () => owned((await cta.innerText({ timeout: 1000 }).catch(() => '')).trim());
+    return checkout(page, deps, readLabel);
+}
+
+/**
+ * Claims an item. Giveaways go straight to their checkout (no "Get" button, which brings
+ * its own security check); anything else, or a checkout that does not show, goes through
+ * the product page. A result in doubt is settled by the product page.
+ */
+export async function claim(page, item, deps) {
+    const { cfg } = deps;
+    let result = null;
+    if (item.namespace && item.offerId && !cfg.dryRun) {
+        await goto(page, checkoutLink(item));
+        result = await checkout(page, deps);
+        if (result.actionable === false) result = null; // no checkout on that page
+    }
+    result ??= await claimFromProductPage(page, item, deps);
+    if (result.status !== 'failed' || result.blocked || result.refused) return result;
+    const nowOwned = await isOwned(page, item, deps).catch(() => false);
+    return nowOwned ? { status: 'claimed' } : result;
+}
+
+const PAGE_SIZE = 40;
+const browseUrl = (start) => 'https://store.epicgames.com/en-US/browse?sortBy=releaseDate&sortDir=DESC'
+    + `&priceTier=tierFree&category=Game&count=${PAGE_SIZE}&start=${start}`;
+
+/**
+ * Walks the store's "free" listing until `limit` games still to claim are found.
+ * `priority(id)`: 0 never tried, 1 retry later, null nothing to do.
+ */
+export async function discoverCatalog(page, { cfg, limit, priority }) {
+    const seen = new Set();
+    const untried = [];
+    const retries = [];
+    let total = 0;
+    for (let index = 0; index < cfg.catalogMaxPages && untried.length < limit; index++) {
+        await goto(page, browseUrl(index * PAGE_SIZE));
+        const links = page.locator('a[href*="/p/"]');
+        // The cards exist before they are laid out (zero height in a headless browser).
+        const loaded = await links.first().waitFor({ state: 'attached', timeout: cfg.listTimeout }).then(() => true, () => false);
+        if (!loaded) {
+            if (page.isClosed()) throw new WindowClosed();
+            if (index === 0) throw new Error('catalogue gratuit illisible (page vide ou vérification de sécurité)');
+            break;
+        }
+        await sleep(cfg.pollInterval);
+        const cards = await links.evaluateAll((anchors) => anchors.map((a) => ({
+            url: a.href.split('?')[0], cover: a.querySelector('img')?.src ?? null,
+        })));
+        let added = 0;
+        for (const card of cards) {
+            const id = card.url.split('/').filter(Boolean).pop();
+            if (!id || seen.has(id)) continue;
+            seen.add(id);
+            added++;
+            const rank = priority(id);
+            if (rank === null) continue;
+            const item = {
+                store: name, id, kind: 'catalog', url: `https://store.epicgames.com/en-US/p/${id}`,
+                title: id.replace(/-[0-9a-f]{6}$/, '').replaceAll('-', ' '), cover: card.cover,
+            };
+            (rank === 0 ? untried : retries).push(item);
+        }
+        total += added;
+        if (added < PAGE_SIZE / 2) break; // last page
+    }
+    return { items: [...untried, ...retries].slice(0, limit), seen: total };
+}

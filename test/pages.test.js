@@ -1,0 +1,240 @@
+// The real store code in a real browser, against fake Epic and Steam pages that copy the
+// structure of the live ones (December 2026). No request ever reaches the real stores.
+// Needs a Chromium-based browser: CHROMIUM_PATH, else the one found on this computer.
+import assert from 'node:assert/strict';
+import fs from 'node:fs/promises';
+import os from 'node:os';
+import path from 'node:path';
+import { after, before, describe, test } from 'node:test';
+import { findBrowser, isWindowClosed, openBrowser } from '../src/browser.js';
+import * as epic from '../src/stores/epic.js';
+import * as steam from '../src/stores/steam.js';
+
+const executable = findBrowser();
+const srcdoc = (html) => JSON.stringify(html).replaceAll('</', '<\\/');
+const challenge = (id, top = '-10000px') => `<div id="${id}" style="position:fixed;top:${top};left:0;width:400px;height:400px">`
+    + '<iframe src="https://newassets.hcaptcha.com/captcha/v1/x/static/hcaptcha.html#frame=challenge" style="width:400px;height:400px"></iframe></div>';
+
+// Checkout inside the product page (iframe): EU checkbox, order, "I Accept", confirmation.
+const frameCheckout = ({ price = '€0.00', button = 'Add to library', silent = false }) => `
+    <h2>Checkout</h2><p>Jeu de test</p><p>${price}</p><p>This is free. Add it to your library to get started.</p>
+    <label class="payment-checkbox"><input type="checkbox">EU</label>
+    <button id="order">${button}</button><button id="agree" hidden>I Accept</button>
+    <script>
+        const $ = (id) => document.getElementById(id);
+        $('order').onclick = () => { parent.ordered = true; $('order').hidden = true; $('agree').hidden = false; };
+        $('agree').onclick = () => {
+            if (!${silent}) return parent.document.body.append('Thanks for your order!');
+            parent.document.querySelector('[class*="BuyButton"]').textContent = 'In Library';
+            frameElement.remove();
+        };
+    </script>`;
+
+/** Product page: hashed class names, "Get" brings Epic's security check on some accounts. */
+const product = ({ label = 'Get', captcha = false, ageGate = false, legacy = false, checkout = {} }) => `
+    ${ageGate ? '<button id="age">Continue</button>' : ''}
+    <h1>Jeu de test</h1>
+    <button ${legacy ? 'data-testid="purchase-cta-button"' : 'class="eds_1 _sidebarBuyButton_i0oc6_33"'} ${ageGate ? 'hidden' : ''}>Loading</button>
+    <button class="eds_1">Add to Cart</button>
+    ${challenge('talon_container_egs_quick_purchase_prod')}
+    <script>
+        const cta = document.querySelector('[class*="BuyButton"], [data-testid="purchase-cta-button"]');
+        const age = document.getElementById('age');
+        const talon = document.getElementById('talon_container_egs_quick_purchase_prod');
+        if (age) age.onclick = () => { age.remove(); cta.hidden = false; };
+        setTimeout(() => { cta.textContent = ${JSON.stringify(label)}; }, 100);
+        function openCheckout() {
+            const frame = document.createElement('iframe');
+            frame.style.cssText = 'width:900px;height:600px';
+            frame.srcdoc = ${srcdoc(frameCheckout(checkout))};
+            document.body.append(frame);
+        }
+        window.solve = () => { talon.style.top = '-10000px'; openCheckout(); };
+        cta.onclick = () => { window.clicked = true; if (${captcha}) talon.style.top = '50px'; else openCheckout(); };
+    </script>`;
+
+/** Checkout page opened by the direct link: full page, a struck-through original price. */
+const purchase = ({ total = '€0.00', captcha = false, owned = false, empty = false }) => (empty ? '<p>Loading…</p>' : owned
+    ? '<h1>Checkout</h1><p>You already own this item.</p>' : `
+    <h1>Checkout</h1><p>Jeu de test -100% <s>€29.99</s>*</p><p>Subtotal ${total}</p><p>Total ${total}</p>
+    <label class="payment-checkbox"><input type="checkbox">EU</label><button id="order">Place Order</button>
+    ${challenge('talon_container_checkout_free_prod')}
+    <script>
+        const talon = document.getElementById('talon_container_checkout_free_prod');
+        const done = () => document.body.append('Thanks for your order!');
+        window.solve = () => { talon.style.top = '-10000px'; done(); };
+        document.getElementById('order').onclick = (event) => {
+            window.ordered = true; event.target.remove();
+            if (${captcha}) talon.style.top = '50px'; else done();
+        };
+    </script>`);
+
+const EPIC = {
+    normal: product({}), legacy: product({ legacy: true }), owned: product({ label: 'In Library' }), paid: product({ label: 'Buy Now' }),
+    age: product({ ageGate: true }), captcha: product({ captcha: true }), silent: product({ checkout: { silent: true } }),
+    'not-free': product({ checkout: { price: '€19.99', button: 'Place Order' } }),
+};
+const PURCHASE = {
+    direct: purchase({}), 'direct-paid': purchase({ total: '€3.59' }), 'direct-owned': purchase({ owned: true }),
+    'direct-captcha': purchase({ captcha: true }), normal: purchase({ empty: true }),
+};
+const CATALOG = [[...Array.from({ length: 24 }, (_, i) => `jeu-${i}`), 'un', 'deux-0a1b2c', 'trois'], ['quatre', 'cinq']];
+
+const steamPage = (body, loggedIn) => `<div id="global_actions">${loggedIn ? '<span id="account_pulldown">Joueur</span>' : '<a class="global_action_link" href="/login/">login</a>'}</div>
+    <div class="page_content_ctn"><div id="appHubAppName">Jeu Steam</div>${body}</div>`;
+const STEAM = {
+    1: `<div class="game_area_purchase_game"><form action="https://store.steampowered.com/freelicense/addfreelicense/" method="POST"></form>
+        <h2>Get Jeu Steam</h2><p>Free to keep when you get it before 11 Dec @ 10:00am.</p>
+        <div class="discount_pct">-100%</div><a class="btn_green_steamui" href="#" onclick="window.clicked = true; document.body.insertAdjacentHTML('beforeend', '<div class=newmodal>Jeu Steam has been added to your account.</div>'); return false;"><span>Add to Account</span></a></div>`,
+    2: '<div class="game_area_already_owned">Jeu Steam is already in your Steam library</div>',
+    3: `<div class="game_area_purchase_game"><form action="https://store.steampowered.com/cart/" method="POST"></form>
+        <div class="discount_pct">-60%</div><a class="btn_green_steamui" href="#" onclick="window.clicked = true; return false;"><span>Add to Cart</span></a></div>`,
+};
+
+describe('store pages', { skip: !executable && 'aucun navigateur Chromium' }, () => {
+    let context;
+    let page;
+    let epicLoggedIn = true;
+    let steamLoggedIn = true;
+    const asked = [];
+    const cfg = {
+        pollInterval: 50, catalogMaxPages: 10, listTimeout: 1500,
+        pageTimeout: 6000, loginTimeout: 8000, orderTimeout: 6000, captchaTimeout: 6000,
+    };
+    const deps = { cfg, log: () => {}, askHuman: async (message) => { asked.push(message); }, interactive: true };
+    const background = { ...deps, interactive: false };
+    const offer = (id, extra = {}) => ({ store: 'epic', id, kind: 'catalog', title: id, url: `https://store.epicgames.com/en-US/p/${id}`, ...extra });
+    const giveaway = (id) => offer(id, { kind: 'giveaway', namespace: 'ns', offerId: id });
+    const solveSoon = () => ({ ...deps, askHuman: async () => { setTimeout(() => page.evaluate(() => window.solve()).catch(() => {}), 300); } });
+
+    before(async () => {
+        const profileDir = await fs.mkdtemp(path.join(os.tmpdir(), 'egc-pages-'));
+        context = await openBrowser({
+            executable, profileDir, timeout: cfg.pageTimeout, headless: process.env.HEADED !== '1',
+            cookies: [{ name: 'session', value: 'kept', domain: '.epicgames.com', path: '/', expires: -1 }],
+            extraCookies: [...epic.cookies, ...steam.cookies],
+        });
+        await context.route('**/*', (route) => {
+            const url = new URL(route.request().url());
+            const html = (body) => route.fulfill({ contentType: 'text/html; charset=utf-8', body: `<!doctype html><body>${body}</body>` });
+            if (url.hostname.endsWith('hcaptcha.com')) return html('captcha');
+            if (url.hostname === 'store.steampowered.com') {
+                if (url.pathname.startsWith('/login')) return html('<script>setTimeout(() => location.href = "/?l=english&logged=1", 300)</script>');
+                if (url.searchParams.has('logged')) steamLoggedIn = true;
+                const app = /^\/app\/(\d+)/.exec(url.pathname)?.[1];
+                return html(steamPage(app ? STEAM[app] ?? '' : '', steamLoggedIn));
+            }
+            if (url.pathname === '/id/login') return html('<script>setTimeout(() => location.href = "https://store.epicgames.com/en-US/free-games?done=1", 300)</script>');
+            if (url.pathname === '/en-US/free-games') {
+                if (url.searchParams.has('done')) epicLoggedIn = true;
+                return html(`<egs-navigation isloggedin="${epicLoggedIn}" displayname="Testeur"></egs-navigation>`);
+            }
+            if (url.pathname === '/purchase') {
+                const id = url.searchParams.get('offers').replace(/^1-ns-/, '');
+                return html(PURCHASE[id] ?? '<p>Not found</p>');
+            }
+            if (url.pathname === '/en-US/browse') {
+                const slugs = CATALOG[Number(url.searchParams.get('start')) / 40] ?? [];
+                // Laid out with zero height, as a headless browser shows the real listing.
+                return html(slugs.map((slug) => `<a href="/p/${slug}?lang=en-US" style="display:block;height:0;overflow:hidden"><img src="https://cdn.example/${slug}.jpg"></a>`).join(''));
+            }
+            const body = EPIC[url.pathname.split('/').pop()];
+            return body ? html(body) : route.abort();
+        });
+        page = context.pages()[0] ?? await context.newPage();
+    });
+    after(async () => { await context?.close(); });
+
+    test('restores saved cookies', async () => {
+        assert.ok((await context.cookies()).some((cookie) => cookie.name === 'session'));
+    });
+
+    test('Epic: signed in, signed out, then signing in', async () => {
+        assert.equal(await epic.checkLogin(page, deps), 'Testeur');
+        epicLoggedIn = false;
+        assert.equal(await epic.checkLogin(page, deps), null);
+        assert.equal(await epic.waitForLogin(page, deps), 'Testeur');
+        assert.equal(asked.length, 1);
+    });
+
+    test('Epic: an expired session is renewed from "remember me", without asking anything', async () => {
+        epicLoggedIn = false;
+        await context.addCookies([{ name: 'EPIC_SSO_RM', value: 'x', domain: '.epicgames.com', path: '/' }]);
+        const before = asked.length;
+        assert.equal(await epic.checkLogin(page, deps), 'Testeur');
+        assert.equal(asked.length, before);
+        await context.clearCookies({ name: 'EPIC_SSO_RM' });
+    });
+
+    test('Epic giveaway: straight to the checkout, the struck-through price does not matter', async () => {
+        assert.deepEqual(await epic.claim(page, giveaway('direct'), background), { status: 'claimed' });
+    });
+
+    test('Epic giveaway: a checkout that is not free is never ordered', async () => {
+        const result = await epic.claim(page, giveaway('direct-paid'), background);
+        assert.match(result.detail, /ne semble pas gratuite/);
+        assert.equal(await page.evaluate(() => window.ordered), undefined);
+    });
+
+    test('Epic giveaway: already owned, and the product page when the checkout does not show', async () => {
+        assert.deepEqual(await epic.claim(page, giveaway('direct-owned'), background), { status: 'owned' });
+        assert.deepEqual(await epic.claim(page, giveaway('normal'), background), { status: 'claimed' });
+    });
+
+    test('Epic captcha: ends a background attempt at once, waits for the user in a window', async () => {
+        const started = Date.now();
+        const result = await epic.claim(page, giveaway('direct-captcha'), background);
+        assert.deepEqual([result.status, result.blocked], ['failed', true]);
+        assert.ok(Date.now() - started < 4000);
+        assert.deepEqual(await epic.claim(page, giveaway('direct-captcha'), solveSoon()), { status: 'claimed' });
+        const product = await epic.claim(page, offer('captcha'), background);
+        assert.deepEqual([product.status, product.blocked], ['failed', true]);
+        assert.deepEqual(await epic.claim(page, offer('captcha'), solveSoon()), { status: 'claimed' });
+    });
+
+    test('Epic product page: current and previous layouts, age gate, silent confirmation', async () => {
+        for (const id of ['normal', 'legacy', 'age', 'silent']) {
+            const outcome = await epic.claim(page, offer(id), background).catch((error) => ({ error: error.message, url: page.url() }));
+            assert.deepEqual(outcome, { status: 'claimed' }, id);
+        }
+    });
+
+    test('Epic product page: owned, paid button never clicked, paid checkout never ordered', async () => {
+        assert.deepEqual(await epic.claim(page, offer('owned'), background), { status: 'owned' });
+        assert.equal((await epic.claim(page, offer('paid'), background)).status, 'failed');
+        assert.equal(await page.evaluate(() => window.clicked), undefined);
+        assert.equal((await epic.claim(page, offer('not-free'), background)).status, 'failed');
+        assert.equal(await page.evaluate(() => window.ordered), undefined);
+    });
+
+    test('Epic catalog: cards without height are read, untried games first', async () => {
+        const ranks = { un: null, 'deux-0a1b2c': 1 };
+        const priority = (id) => (id.startsWith('jeu-') ? null : id in ranks ? ranks[id] : 0);
+        const { items } = await epic.discoverCatalog(page, { cfg, limit: 10, priority });
+        assert.deepEqual(items.map((o) => o.id), ['trois', 'quatre', 'cinq', 'deux-0a1b2c']);
+        assert.deepEqual([items.at(-1).title, items[0].cover], ['deux', 'https://cdn.example/trois.jpg']);
+    });
+
+    test('Steam: claims a free-to-keep game, knows owned games, never adds to cart', async () => {
+        const item = (id) => ({ store: 'steam', id, title: id, url: `https://store.steampowered.com/app/${id}/` });
+        assert.deepEqual(await steam.claim(page, item('1'), { cfg, log: () => {} }), { status: 'claimed' });
+        assert.deepEqual(await steam.claim(page, item('2'), { cfg, log: () => {} }), { status: 'owned' });
+        assert.equal((await steam.claim(page, item('3'), { cfg, log: () => {} })).status, 'failed');
+        assert.equal(await page.evaluate(() => window.clicked), undefined);
+    });
+
+    test('Steam: signed out is reported, then signing in', async () => {
+        steamLoggedIn = false;
+        const result = await steam.claim(page, { store: 'steam', id: '1', url: 'https://store.steampowered.com/app/1/' }, { cfg, log: () => {} });
+        assert.equal(result.login, true);
+        assert.equal(await steam.checkLogin(page), null);
+        assert.equal(await steam.waitForLogin(page, deps), 'Joueur');
+    });
+
+    test('a closed window is reported as such', async () => {
+        const extra = await context.newPage();
+        const pending = epic.checkLogin(extra, deps);
+        await extra.close();
+        await assert.rejects(pending, (error) => isWindowClosed(error));
+    });
+});

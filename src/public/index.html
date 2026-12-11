@@ -1,0 +1,360 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Epic Games Claimer</title>
+<style>
+  :root {
+    --bg: #0f1115; --panel: #171a21; --panel-2: #1e222b; --line: #2a2f3a; --text: #e8eaf0; --muted: #9aa3b2;
+    --accent: #ff7a18; --accent-2: #e53935; --ok: #2ecc71; --warn: #f5b301; --danger: #ef5350; --radius: 14px;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; font: 15px/1.5 "Segoe UI", system-ui, sans-serif; background: var(--bg); color: var(--text); }
+  a { color: inherit; }
+  .wrap { max-width: 1080px; margin: 0 auto; padding: 28px 20px 60px; }
+  header { display: flex; flex-wrap: wrap; gap: 16px; align-items: center; justify-content: space-between; margin-bottom: 22px; }
+  .brand { display: flex; align-items: center; gap: 12px; }
+  .logo { width: 42px; height: 42px; border-radius: 11px; background: linear-gradient(135deg, var(--accent), var(--accent-2)); display: grid; place-items: center; font-size: 22px; }
+  h1 { font-size: 22px; margin: 0; }
+  .sub { color: var(--muted); font-size: 13px; }
+  .chips { display: flex; gap: 8px; flex-wrap: wrap; }
+  .chip { background: var(--panel); border: 1px solid var(--line); border-radius: 999px; padding: 5px 12px; font-size: 13px; }
+  .chip.ok::before { content: "● "; color: var(--ok); }
+  .chip.off::before { content: "● "; color: var(--muted); }
+  .chip.bad::before { content: "● "; color: var(--warn); }
+  button, .button { font: inherit; border: 0; border-radius: 10px; padding: 10px 16px; cursor: pointer; color: var(--text); background: var(--panel-2); border: 1px solid var(--line); text-decoration: none; display: inline-flex; align-items: center; gap: 8px; }
+  button:hover, .button:hover { border-color: #3b4252; }
+  button.primary, .button.primary { background: linear-gradient(135deg, var(--accent), var(--accent-2)); border: 0; font-weight: 600; }
+  button:disabled { opacity: .55; cursor: default; }
+  .actions { display: flex; gap: 10px; flex-wrap: wrap; margin-bottom: 18px; }
+  .banner { border-radius: var(--radius); padding: 14px 16px; margin-bottom: 18px; border: 1px solid; display: none; }
+  .banner.show { display: block; }
+  .banner.warn { background: #2b2410; border-color: #6b5410; color: #ffe08a; }
+  .banner.info { background: #10202b; border-color: #164a66; color: #9fd8ff; }
+  .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 16px; }
+  .card { background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius); padding: 18px; }
+  .card h2 { font-size: 16px; margin: 0 0 12px; display: flex; justify-content: space-between; align-items: center; gap: 8px; }
+  .stats { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; text-align: center; }
+  .stat b { display: block; font-size: 28px; }
+  .stat span { color: var(--muted); font-size: 12px; text-transform: uppercase; letter-spacing: .04em; }
+  .todo { display: flex; gap: 12px; align-items: center; padding: 10px 0; border-top: 1px solid var(--line); }
+  .todo:first-of-type { border-top: 0; }
+  .todo img, .game img { background: var(--panel-2); object-fit: cover; }
+  .todo img { width: 46px; height: 60px; border-radius: 8px; flex: none; }
+  .todo .t { flex: 1; min-width: 0; }
+  .todo .t b { display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .muted { color: var(--muted); font-size: 13px; }
+  .empty { color: var(--muted); font-size: 14px; padding: 6px 0; }
+  .games { display: grid; grid-template-columns: repeat(auto-fill, minmax(118px, 1fr)); gap: 12px; }
+  .game { text-decoration: none; }
+  .game img { width: 100%; aspect-ratio: 3 / 4; border-radius: 10px; display: block; }
+  .game b { display: block; font-size: 13px; font-weight: 600; margin-top: 6px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .game span { font-size: 12px; color: var(--muted); }
+  section { margin-top: 16px; }
+  .settings { display: grid; gap: 14px; }
+  .row { display: flex; justify-content: space-between; align-items: center; gap: 16px; padding: 10px 0; border-top: 1px solid var(--line); }
+  .row:first-child { border-top: 0; }
+  .row label { flex: 1; }
+  .row small { display: block; color: var(--muted); font-size: 12px; }
+  input[type=text], input[type=url], input[type=number] { font: inherit; color: var(--text); background: var(--bg); border: 1px solid var(--line); border-radius: 8px; padding: 8px 10px; width: min(420px, 100%); }
+  input[type=number] { width: 80px; }
+  .switch { position: relative; width: 44px; height: 24px; flex: none; }
+  .switch input { opacity: 0; width: 0; height: 0; }
+  .switch span { position: absolute; inset: 0; background: #3a4150; border-radius: 999px; transition: .2s; cursor: pointer; }
+  .switch span::before { content: ""; position: absolute; width: 18px; height: 18px; left: 3px; top: 3px; background: white; border-radius: 50%; transition: .2s; }
+  .switch input:checked + span { background: var(--accent); }
+  .switch input:checked + span::before { transform: translateX(20px); }
+  .switch input:focus-visible + span { outline: 2px solid #9fd8ff; }
+  details summary { cursor: pointer; color: var(--muted); }
+  .log { background: #0b0d11; border-radius: 10px; padding: 10px 12px; height: 260px; overflow: auto; font: 12.5px/1.5 Consolas, monospace; margin-top: 10px; }
+  .log div { white-space: pre-wrap; word-break: break-word; }
+  .lv-SUCCESS { color: var(--ok); } .lv-WARNING { color: var(--warn); } .lv-ERROR { color: var(--danger); } .lv-DEBUG { color: #6b7385; }
+  .toast { position: fixed; bottom: 20px; left: 50%; transform: translateX(-50%); background: var(--panel-2); border: 1px solid var(--line); padding: 10px 16px; border-radius: 10px; opacity: 0; transition: .25s; pointer-events: none; }
+  .toast.show { opacity: 1; }
+  .result { font-size: 13px; margin-top: 6px; }
+  footer { margin-top: 26px; display: flex; justify-content: space-between; color: var(--muted); font-size: 13px; flex-wrap: wrap; gap: 10px; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <div class="brand">
+      <div class="logo" aria-hidden="true">🎁</div>
+      <div>
+        <h1>Epic Games Claimer</h1>
+        <div class="sub" id="line">Chargement…</div>
+      </div>
+    </div>
+    <div class="chips" id="accounts"></div>
+  </header>
+
+  <div class="banner warn" id="attention"></div>
+  <div class="banner info" id="first"></div>
+
+  <div class="actions">
+    <button class="primary" id="claim">Récupérer maintenant</button>
+    <button id="resolve" hidden>Ouvrir la fenêtre de récupération</button>
+  </div>
+
+  <div class="grid">
+    <div class="card" id="todo-card">
+      <h2>À faire <span class="muted" id="todo-count"></span></h2>
+      <div id="todo"></div>
+    </div>
+    <div class="card">
+      <h2>Bilan</h2>
+      <div class="stats">
+        <div class="stat"><b id="n-claimed">0</b><span>ajoutés</span></div>
+        <div class="stat"><b id="n-catalog">0</b><span>du catalogue</span></div>
+        <div class="stat"><b id="n-owned">0</b><span>déjà possédés</span></div>
+      </div>
+      <p class="muted" id="catalog-line"></p>
+    </div>
+  </div>
+
+  <section class="card">
+    <h2>Ajoutés récemment</h2>
+    <div class="games" id="recent"></div>
+  </section>
+
+  <section class="card" id="problems-card" hidden>
+    <h2>Échecs récents <span class="muted">réessayés automatiquement</span></h2>
+    <div id="problems"></div>
+  </section>
+
+  <section class="card" id="parametres">
+    <h2>Paramètres</h2>
+    <form class="settings" id="settings">
+      <div>
+        <div class="row"><label for="s-epicGiveaways">Jeux offerts Epic Games<small>Le jeu de la semaine et les jeux mystère des fêtes, dès leur sortie.</small></label>
+          <span class="switch"><input type="checkbox" id="s-epicGiveaways"><span></span></span></div>
+        <div class="row"><label for="s-epicCatalog">Catalogue gratuit Epic Games<small>Les centaines de jeux gratuits en permanence, quelques-uns par jour pour rester discret.</small></label>
+          <input type="number" id="s-catalogPerDay" min="1" max="100" aria-label="Jeux du catalogue par jour" title="Jeux par jour">
+          <span class="switch"><input type="checkbox" id="s-epicCatalog"><span></span></span></div>
+        <div class="row"><label for="s-steam">Promotions Steam<small>Les jeux payants offerts quelques jours (« Free to keep »).</small></label>
+          <span class="switch"><input type="checkbox" id="s-steam"><span></span></span></div>
+        <div class="row"><label for="s-windowsNotifications">Notifications Windows<small>Près de l’horloge. Rien pendant un jeu en plein écran (Assistant de concentration).</small></label>
+          <span class="switch"><input type="checkbox" id="s-windowsNotifications"><span></span></span></div>
+        <div class="row"><label for="s-discordWebhook">Discord<small>Adresse d’un webhook (Salon › Modifier › Intégrations › Webhooks).</small></label>
+          <input type="url" id="s-discordWebhook" placeholder="https://discord.com/api/webhooks/…" autocomplete="off"></div>
+        <div class="row"><label for="s-ntfyUrl">ntfy (téléphone)<small>Installez l’app ntfy, abonnez-vous à un sujet secret, collez son adresse.</small></label>
+          <input type="url" id="s-ntfyUrl" placeholder="https://ntfy.sh/un-sujet-difficile-a-deviner" autocomplete="off"></div>
+        <div class="row"><label for="s-autostart">Démarrer avec Windows</label>
+          <span class="switch"><input type="checkbox" id="s-autostart"><span></span></span></div>
+        <div class="row"><label for="s-country">Pays du compte<small>Code sur deux lettres.</small></label>
+          <input type="text" id="s-country" maxlength="2" style="width:70px;text-transform:uppercase"></div>
+      </div>
+      <div class="actions" style="margin:0">
+        <button type="submit" class="primary">Enregistrer</button>
+        <button type="button" id="test-notify">Envoyer une notification de test</button>
+      </div>
+      <div class="result" id="settings-result" role="status"></div>
+    </form>
+  </section>
+
+  <section class="card">
+    <h2>Moins de captchas</h2>
+    <p class="muted">Epic demande surtout un captcha aux connexions de VPN ou de serveurs. Si vous utilisez Mullvad, excluez l’application du VPN&nbsp;: icône d’engrenage › <b>Split tunneling</b> › <b>Find another app</b> › choisissez <code id="exe">EpicGamesClaimer.exe</code>. Le navigateur qu’elle ouvre est exclu avec elle&nbsp;; le reste de votre trafic reste protégé.</p>
+    <button id="connection">Vérifier ma connexion</button>
+    <div class="result" id="connection-result" role="status"></div>
+  </section>
+
+  <section class="card">
+    <details id="journal">
+      <summary>Journal d’activité</summary>
+      <div class="log" id="log" aria-live="polite"></div>
+    </details>
+  </section>
+
+  <footer>
+    <span id="browser"></span>
+    <button id="quit">Quitter l’application</button>
+  </footer>
+</div>
+<div class="toast" id="toast" role="status"></div>
+
+<script>
+const $ = (id) => document.getElementById(id);
+const el = (tag, props = {}, ...children) => {
+  const node = Object.assign(document.createElement(tag), props);
+  for (const child of children) if (child != null) node.append(child);
+  return node;
+};
+const safeUrl = (url) => (typeof url === 'string' && (/^https:\/\//.test(url) || url.startsWith('/go/')) ? url : '#');
+const when = (iso) => iso ? new Date(iso).toLocaleString('fr-FR', { weekday: 'short', day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' }) : '';
+
+function toast(message) {
+  const box = $('toast');
+  box.textContent = message;
+  box.classList.add('show');
+  clearTimeout(toast.timer);
+  toast.timer = setTimeout(() => box.classList.remove('show'), 3500);
+}
+
+async function post(path, body) {
+  const response = await fetch(path, {
+    method: 'POST',
+    headers: { 'X-Requested-With': 'dashboard', 'content-type': 'application/json' },
+    body: body ? JSON.stringify(body) : undefined,
+  });
+  const data = await response.json().catch(() => ({}));
+  if (!response.ok) throw new Error(data.error || `Erreur ${response.status}`);
+  return data;
+}
+
+function cover(src, alt) {
+  const img = el('img', { alt, loading: 'lazy' });
+  if (src && /^https:\/\//.test(src)) img.src = src;
+  return img;
+}
+
+function render(s) {
+  const running = s.running;
+  $('line').textContent = running
+    ? `En cours${running.current ? ` : ${running.current}` : '…'}`
+    : s.nextRelease ? `Prochain jeu Epic : ${when(s.nextRelease)}` : s.lastCheck ? `Dernière vérification : ${when(s.lastCheck)}` : 'En attente';
+
+  const accounts = $('accounts');
+  accounts.replaceChildren(
+    el('span', { className: `chip ${s.accounts.epic ? 'ok' : 'bad'}`, textContent: `Epic : ${s.accounts.epic ?? 'non connecté'}` }),
+    el('span', { className: `chip ${s.accounts.steam ? 'ok' : 'off'}`, textContent: `Steam : ${s.accounts.steam ?? 'non connecté'}` }),
+  );
+
+  const attention = $('attention');
+  attention.textContent = s.attention ? `${s.attention} (fenêtre ouverte)` : s.lastError ? `Dernière erreur : ${s.lastError}` : '';
+  attention.classList.toggle('show', Boolean(s.attention || s.lastError));
+  if (s.dryRun) { $('first').textContent = 'Mode simulation : rien ne sera ajouté (DRY_RUN=1).'; $('first').classList.add('show'); }
+
+  $('claim').disabled = Boolean(running);
+  const pending = s.todo.length + s.needsLogin.length + (s.queue ? 1 : 0);
+  $('resolve').hidden = !pending;
+  $('resolve').textContent = s.needsLogin.length ? `Se connecter à ${s.needsLogin.join(' et ')}` : 'Tout récupérer dans une fenêtre';
+
+  const todo = $('todo');
+  const rows = [];
+  for (const store of s.needsLogin) {
+    rows.push(el('div', { className: 'todo' },
+      el('div', { className: 't' }, el('b', { textContent: `Connexion ${store}` }), el('span', { className: 'muted', textContent: 'Une seule fois : la session est ensuite gardée.' })),
+      el('button', { textContent: 'Se connecter', onclick: () => act('/api/resolve') })));
+  }
+  for (const item of s.todo) {
+    rows.push(el('div', { className: 'todo' },
+      cover(item.cover, ''),
+      el('div', { className: 't' }, el('b', { textContent: item.title }),
+        el('span', { className: 'muted', textContent: `${item.storeLabel} demande une vérification${item.ends ? ` · gratuit jusqu’au ${when(item.ends)}` : ''}` })),
+      el('a', { className: 'button primary', href: safeUrl(item.go), target: '_blank', rel: 'noopener', textContent: 'Ajouter en 1 clic' })));
+  }
+  if (s.queue) {
+    rows.push(el('div', { className: 'todo' },
+      el('div', { className: 't' }, el('b', { textContent: `${s.queue} jeux du catalogue` }), el('span', { className: 'muted', textContent: 'En pause après une vérification demandée par Epic.' })),
+      el('button', { textContent: 'Récupérer', onclick: () => act('/api/resolve') })));
+  }
+  todo.replaceChildren(...(rows.length ? rows : [el('div', { className: 'empty', textContent: 'Rien à faire : tout se fait tout seul.' })]));
+  $('todo-count').textContent = rows.length ? String(rows.length) : '';
+
+  $('n-claimed').textContent = s.counts.claimed;
+  $('n-catalog').textContent = s.counts.catalog;
+  $('n-owned').textContent = s.counts.owned;
+  const c = s.catalog || {};
+  $('catalog-line').textContent = c.pausedUntil && new Date(c.pausedUntil) > new Date()
+    ? `Catalogue en pause jusqu’au ${when(c.pausedUntil)}.`
+    : c.complete ? 'Catalogue gratuit : tout est déjà dans votre bibliothèque.' : c.lastPass ? `Catalogue : dernier passage ${when(c.lastPass)}.` : '';
+
+  const recent = $('recent');
+  recent.replaceChildren(...(s.recent.length ? s.recent.map((item) => el('a', { className: 'game', href: safeUrl(item.url), target: '_blank', rel: 'noopener', title: item.title },
+    cover(item.cover, item.title), el('b', { textContent: item.title }), el('span', { textContent: `${item.storeLabel} · ${when(item.done)}` })))
+    : [el('div', { className: 'empty', textContent: 'Les jeux ajoutés apparaîtront ici.' })]));
+
+  $('problems-card').hidden = !s.problems.length;
+  $('problems').replaceChildren(...s.problems.map((item) => el('div', { className: 'todo' },
+    el('div', { className: 't' }, el('b', { textContent: item.title }), el('span', { className: 'muted', textContent: `${item.storeLabel} : ${item.detail ?? 'échec'}${item.status === 'given-up' ? ' (abandonné)' : ''}` })),
+    el('a', { className: 'button', href: safeUrl(item.url), target: '_blank', rel: 'noopener', textContent: 'Voir' }))));
+
+  $('browser').textContent = s.browser ? `Navigateur : ${s.browser}` : 'Aucun navigateur compatible trouvé : installez Brave, Chrome ou Edge.';
+  if (s.appPath) $('exe').textContent = s.appPath;
+}
+
+async function refresh() {
+  try { render(await (await fetch('/api/status')).json()); } catch { $('line').textContent = 'Application injoignable : est-elle lancée ?'; }
+}
+let pendingRefresh = null;
+const soon = () => { clearTimeout(pendingRefresh); pendingRefresh = setTimeout(refresh, 250); };
+
+async function act(path) {
+  try { toast((await post(path)).message || 'OK'); } catch (error) { toast(error.message); }
+  soon();
+}
+$('claim').onclick = () => act('/api/claim');
+$('resolve').onclick = () => act('/api/resolve');
+$('quit').onclick = async () => {
+  if (!confirm('Arrêter Epic Games Claimer ? Il ne récupérera plus rien jusqu’au prochain démarrage.')) return;
+  await act('/api/quit');
+  $('line').textContent = 'Application arrêtée.';
+};
+
+const FIELDS = ['epicGiveaways', 'epicCatalog', 'catalogPerDay', 'steam', 'windowsNotifications', 'discordWebhook', 'ntfyUrl', 'autostart', 'country'];
+async function loadSettings() {
+  const s = await (await fetch('/api/settings')).json();
+  for (const key of FIELDS) {
+    const input = $(`s-${key}`);
+    if (input.type === 'checkbox') input.checked = s[key]; else input.value = s[key];
+  }
+}
+$('settings').onsubmit = async (event) => {
+  event.preventDefault();
+  const changes = {};
+  for (const key of FIELDS) {
+    const input = $(`s-${key}`);
+    changes[key] = input.type === 'checkbox' ? input.checked : input.type === 'number' ? Number(input.value) : key === 'country' ? input.value.toUpperCase() : input.value;
+  }
+  try {
+    const result = await post('/api/settings', changes);
+    $('settings-result').textContent = result.message;
+    toast(result.message);
+  } catch (error) {
+    $('settings-result').textContent = error.message;
+  }
+};
+$('test-notify').onclick = async () => {
+  try {
+    const { results } = await post('/api/test-notify');
+    $('settings-result').textContent = ['Windows : envoyée', ...results.map((r) => `${r.channel} : ${r.ok ? 'envoyée' : r.error}`)].join(' · ')
+      + (results.length ? '' : ' (enregistrez d’abord Discord ou ntfy pour les tester)');
+  } catch (error) { $('settings-result').textContent = error.message; }
+};
+$('connection').onclick = async () => {
+  $('connection-result').textContent = 'Vérification…';
+  try {
+    const c = await post('/api/connection');
+    $('connection-result').textContent = c.viaMullvad
+      ? `⚠ L’application passe par Mullvad (${c.country ?? 'pays inconnu'}) : Epic vous demandera plus souvent un captcha. Excluez-la comme indiqué ci-dessus, puis relancez-la.`
+      : `✓ Connexion directe (${c.organization ?? c.country ?? 'fournisseur inconnu'}) : c’est l’idéal pour éviter les captchas.`;
+  } catch (error) { $('connection-result').textContent = `Vérification impossible : ${error.message}`; }
+};
+
+function addLog(entry) {
+  const box = $('log');
+  const stick = box.scrollTop + box.clientHeight >= box.scrollHeight - 30;
+  box.append(el('div', { className: `lv-${entry.level}`, textContent: `${new Date(entry.time).toLocaleTimeString('fr-FR')}  ${entry.message}` }));
+  while (box.childElementCount > 400) box.firstChild.remove();
+  if (stick) box.scrollTop = box.scrollHeight;
+}
+function connect() {
+  const events = new EventSource('/api/events');
+  events.onmessage = (message) => {
+    const data = JSON.parse(message.data);
+    if (data.reset) $('log').replaceChildren();
+    if (data.log) addLog(data.log);
+    if (data.changed || data.log) soon();
+  };
+  events.onerror = () => { events.close(); setTimeout(connect, 5000); };
+}
+
+if (location.hash === '#parametres') $('parametres').scrollIntoView();
+refresh();
+loadSettings();
+connect();
+</script>
+</body>
+</html>

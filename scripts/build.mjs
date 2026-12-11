@@ -1,5 +1,6 @@
-// Builds a self-contained executable for the current OS and CPU (Node "single executable application").
-// Usage: cd app && npm ci && npm run portable
+// Builds the portable app: one executable (Node "single executable application") plus, on
+// Windows, the notification area icon compiled with the C# compiler that ships with Windows.
+// Usage: npm ci && npm run build      (result in dist/)
 import { execFileSync } from 'node:child_process';
 import crypto from 'node:crypto';
 import fs from 'node:fs/promises';
@@ -7,28 +8,28 @@ import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { buildTray } from './tray.mjs';
 
 const root = fileURLToPath(new URL('..', import.meta.url));
-const app = path.join(root, 'app');
+const windows = process.platform === 'win32';
 const os = { win32: 'windows', darwin: 'macos', linux: 'linux' }[process.platform];
 const name = `EpicGamesClaimer-${os}-${process.arch}`;
 const dist = path.resolve(process.env.DIST_DIR || path.join(root, 'dist'));
 const folder = path.join(dist, name);
+const executable = path.join(folder, windows ? 'EpicGamesClaimer.exe' : 'EpicGamesClaimer');
 // A short temporary path: Node's blob generator cannot read past Windows' 260 characters.
 const work = await fs.mkdtemp(path.join(tmpdir(), 'egc-'));
-const executable = path.join(folder, process.platform === 'win32' ? 'EpicGamesClaimer.exe' : 'EpicGamesClaimer');
 
 await fs.rm(folder, { recursive: true, force: true });
 await fs.mkdir(folder, { recursive: true });
 
-// 1. Everything the app needs at run time, embedded as assets.
+// 1. Everything needed at run time, embedded as assets.
 const assets = {};
 let count = 0;
-// Documentation, typings and the web UIs of Playwright's debugging tools are never loaded.
-const unused = /\.(md|d\.ts)$|^node_modules\/playwright-core\/(types|lib\/vite)(\/|$)/;
-async function add(relative) {
+// Documentation, typings, tests and the web UIs of Playwright's debugging tools are never loaded.
+const unused = /\.(md|d\.ts|cs)$|^src\/tray\/.*\.exe$|^node_modules\/playwright-core\/(types|lib\/vite)(\/|$)/;
+async function add(relative, source = path.join(root, relative)) {
     if (unused.test(relative)) return;
-    const source = path.join(app, relative);
     if ((await fs.stat(source)).isDirectory()) {
         for (const entry of await fs.readdir(source)) await add(path.posix.join(relative, entry));
     } else {
@@ -37,11 +38,15 @@ async function add(relative) {
         assets[relative] = copy;
     }
 }
-const sources = (await fs.readdir(app)).filter((file) => file.endsWith('.js'));
-for (const entry of [...sources, 'package.json', 'public', 'node_modules/playwright-core']) await add(entry);
-
+for (const entry of ['package.json', 'src', 'node_modules/playwright-core']) await add(entry);
+if (windows) {
+    const tray = buildTray();
+    const copy = path.join(work, 'tray.exe');
+    await fs.copyFile(tray, copy);
+    assets['tray/EpicGamesClaimerTray.exe'] = copy;
+}
 const launcher = path.join(work, 'launch.cjs');
-await fs.writeFile(launcher, "module.exports = (fail) => import('./index.js').catch(fail);\n");
+await fs.writeFile(launcher, "module.exports = (fail) => import('./src/index.js').catch(fail);\n");
 assets['launch.cjs'] = launcher;
 
 const hash = crypto.createHash('sha256').update(process.version);
@@ -63,8 +68,7 @@ execFileSync(process.execPath, ['--experimental-sea-config', config], { stdio: '
 await fs.copyFile(process.execPath, executable);
 await fs.chmod(executable, 0o755);
 if (process.platform === 'darwin') execFileSync('codesign', ['--remove-signature', executable]);
-
-const { inject } = createRequire(path.join(app, 'package.json'))('postject');
+const { inject } = createRequire(path.join(root, 'package.json'))('postject');
 await inject(executable, 'NODE_SEA_BLOB', await fs.readFile(blob), {
     sentinelFuse: 'NODE_SEA_FUSE_fce680ab2cc467b6e072b8b5df1996b2',
     machoSegmentName: 'NODE_SEA',
@@ -72,7 +76,7 @@ await inject(executable, 'NODE_SEA_BLOB', await fs.readFile(blob), {
 if (process.platform === 'darwin') execFileSync('codesign', ['--sign', '-', executable]);
 
 // Windows: mark the executable as a windowed program, so that it runs without a console.
-if (process.platform === 'win32') {
+if (windows) {
     const file = await fs.open(executable, 'r+');
     try {
         const read = async (length, position) => {
@@ -93,13 +97,8 @@ if (process.platform === 'win32') {
 await fs.copyFile(path.join(root, 'scripts', 'portable', 'LISEZMOI.txt'), path.join(folder, 'LISEZMOI.txt'));
 await fs.copyFile(path.join(root, 'scripts', 'portable', 'env.example'), path.join(folder, '.env.example'));
 await fs.rm(work, { recursive: true, force: true });
-
-const archive = path.join(dist, process.platform === 'win32' ? `${name}.zip` : `${name}.tar.gz`);
+const archive = path.join(dist, windows ? `${name}.zip` : `${name}.tar.gz`);
 await fs.rm(archive, { force: true });
-if (process.platform === 'win32') {
-    // Windows' own tar writes zip files (the one from Git does not).
-    execFileSync(path.join(process.env.SystemRoot, 'System32', 'tar.exe'), ['-a', '-cf', archive, '-C', dist, name]);
-} else {
-    execFileSync('tar', ['-czf', archive, '-C', dist, name]);
-}
+if (windows) execFileSync(path.join(process.env.SystemRoot, 'System32', 'tar.exe'), ['-a', '-cf', archive, '-C', dist, name]);
+else execFileSync('tar', ['-czf', archive, '-C', dist, name]);
 console.log(`\nExécutable : ${executable}\nArchive    : ${archive}`);

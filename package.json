@@ -2,15 +2,17 @@
   "name": "epic-games-claimer",
   "version": "2.0.0",
   "private": true,
+  "description": "Récupère tout seul les jeux gratuits Epic Games et Steam, en arrière-plan sous Windows.",
   "type": "module",
-  "main": "index.js",
+  "main": "src/index.js",
   "scripts": {
-    "start": "node index.js",
+    "start": "node src/index.js",
     "test": "node --test",
-    "portable": "node ../scripts/build-portable.mjs"
+    "build": "node scripts/build.mjs",
+    "tray": "node scripts/tray.mjs"
   },
   "engines": {
-    "node": ">=22"
+    "node": ">=24"
   },
   "dependencies": {
     "playwright-core": "1.65.2"
