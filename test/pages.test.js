@@ -90,6 +90,13 @@ const STEAM = {
     3: `<div class="game_area_purchase_game"><form action="https://store.steampowered.com/cart/" method="POST"></form>
         <div class="discount_pct">-60%</div><a class="btn_green_steamui" href="#" onclick="window.clicked = true; return false;"><span>Add to Cart</span></a></div>`,
 };
+// Add-ons (DLC): the "requires the base game" notice, then the same free section as app 1.
+const dlcNotice = (app, title) => `<div class="game_area_bubble game_area_dlc_bubble"><h1>Downloadable Content</h1>
+    <p>This content requires the base game <a href="https://store.steampowered.com/app/${app}/?snr=1_5_9__403">${title}</a> on Steam in order to play.</p></div>`;
+STEAM[4] = dlcNotice(2, 'Jeu possédé') + STEAM[1];
+STEAM[5] = dlcNotice(3, 'Jeu de base') + STEAM[1];
+// Steam shows a waiting dialog, then the reason it refused.
+STEAM[6] = STEAM[1].replace(/onclick="[^"]*"/, `onclick="window.clicked = true; document.body.insertAdjacentHTML('beforeend', '<div class=newmodal>Working...</div>'); setTimeout(() => { document.querySelector('.newmodal').outerHTML = '<div class=newmodal><div class=newmodal_header>Error</div><div class=newmodal_content>There was a problem adding this product to your account.</div></div>'; }, 800); return false;"`);
 
 describe('store pages', { skip: !executable && 'aucun navigateur Chromium' }, () => {
     let context;
@@ -221,6 +228,18 @@ describe('store pages', { skip: !executable && 'aucun navigateur Chromium' }, ()
         assert.deepEqual(await steam.claim(page, item('2'), { cfg, log: () => {} }), { status: 'owned' });
         assert.equal((await steam.claim(page, item('3'), { cfg, log: () => {} })).status, 'failed');
         assert.equal(await page.evaluate(() => window.clicked), undefined);
+    });
+
+    test('Steam: add-ons need their game, and a refusal from Steam is reported at once', async () => {
+        const item = (id) => ({ store: 'steam', id, title: id, url: `https://store.steampowered.com/app/${id}/` });
+        const deps = { cfg, log: () => {} };
+        assert.deepEqual(await steam.claim(page, item('4'), deps), { status: 'claimed' }, 'game owned: the add-on is claimed');
+        assert.deepEqual(await steam.claim(page, item('5'), deps), { status: 'unavailable', detail: 'contenu additionnel : il faut posséder le jeu « Jeu de base »' });
+        assert.equal(await page.evaluate(() => window.clicked), undefined, 'nothing clicked without the game');
+        const started = Date.now();
+        const refused = await steam.claim(page, item('6'), deps);
+        assert.deepEqual(refused, { status: 'failed', detail: 'Steam a refusé : Error There was a problem adding this product to your account.' });
+        assert.ok(Date.now() - started < 15_000, `no waiting for the full delay (${Date.now() - started} ms)`);
     });
 
     test('Steam: signed out is reported, then signing in', async () => {

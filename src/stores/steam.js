@@ -99,10 +99,29 @@ export async function isOwned(page, item, { cfg }) {
     return ownedOnPage(page);
 }
 
+/** For an add-on (DLC): the game it needs, as linked from Steam's "requires the base game" notice. */
+async function baseGame(page) {
+    const link = page.locator('.game_area_dlc_bubble a[href*="/app/"]').first();
+    if (!await link.count()) return null;
+    const id = /\/app\/(\d+)/.exec(await link.getAttribute('href') ?? '')?.[1];
+    if (!id) return null;
+    return { id, title: (await link.innerText().catch(() => '')).trim() || `App ${id}`, url: `${STORE}/app/${id}/` };
+}
+
+const SUCCESS = /has been added to your account|now in your Steam library|added to your account/i;
+const WAITING = /working|please wait|loading/i;
+
 export async function claim(page, item, { cfg, log }) {
     await openApp(page, item, cfg);
     if (!await readUser(page)) return { status: 'failed', detail: 'non connecté à Steam', login: true };
     if (await ownedOnPage(page)) return { status: 'owned' };
+    // Steam only adds an add-on to accounts that own its game: no point clicking otherwise.
+    const base = await baseGame(page);
+    if (base) {
+        await openApp(page, { url: base.url }, cfg);
+        if (!await ownedOnPage(page)) return { status: 'unavailable', detail: `contenu additionnel : il faut posséder le jeu « ${base.title} »` };
+        await openApp(page, item, cfg);
+    }
     // The free licence form is what "free to keep" offers use; paid ones add to the cart.
     const section = page.locator('.game_area_purchase_game:has(form[action*="freelicense/addfreelicense"])').first();
     if (!await section.count()) return { status: 'failed', detail: 'pas de bouton « Add to Account » (offre terminée ?)' };
@@ -113,11 +132,17 @@ export async function claim(page, item, { cfg, log }) {
     await button.click({ delay: 20 });
     log('DEBUG', 'Licence gratuite Steam demandée.');
     const deadline = Date.now() + cfg.orderTimeout;
+    const dialog = page.locator('.newmodal').last();
+    let refusal = null; // Steam answers in a dialog: success, or the reason it refused
     while (Date.now() < deadline) {
         await sleep(cfg.pollInterval);
         if (page.isClosed()) throw new WindowClosed();
-        if (await visible(page.locator('text=/has been added to your account|now in your Steam library|added to your account/i'))) return { status: 'claimed' };
+        if (await visible(page.locator(`text=${SUCCESS}`))) return { status: 'claimed' };
         if (await ownedOnPage(page)) return { status: 'claimed' };
+        const message = await visible(dialog) ? (await dialog.innerText().catch(() => '')).replace(/\s+/g, ' ').trim() : '';
+        if (!message || SUCCESS.test(message) || WAITING.test(message)) refusal = null;
+        else if (refusal?.message !== message) refusal = { message, since: Date.now() };
+        else if (Date.now() - refusal.since >= 2000) return { status: 'failed', detail: `Steam a refusé : ${message.slice(0, 160)}` };
     }
     return await isOwned(page, item, { cfg }).catch(() => false)
         ? { status: 'claimed' }
