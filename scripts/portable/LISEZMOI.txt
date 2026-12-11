@@ -10,6 +10,7 @@ Démarrage
 2. Lancez EpicGamesClaimer.exe. Aucune fenêtre ne s'ouvre : une icône (un cadeau orange)
    apparaît près de l'horloge.
 3. La première fois, une fenêtre s'ouvre pour vous connecter à Epic Games. C'est tout.
+4. Steam (facultatif) : clic sur l'icône › « Se connecter à Steam ».
 
 Ensuite, il démarre avec Windows, cherche les jeux toutes les heures et dès qu'un jeu Epic
 sort, et les ajoute sans rien afficher. Une notification vous prévient de chaque ajout.
@@ -23,8 +24,9 @@ une notification vous le propose :
   - plusieurs : cliquez, une fenêtre s'ouvre, faites le captcha, tout est récupéré d'un coup.
 Le même choix est dans le menu de l'icône (clic droit).
 
-Moins de captchas : Epic en demande surtout aux VPN. Avec Mullvad, excluez
-EpicGamesClaimer.exe (engrenage › Split tunneling › Find another app), puis relancez-le.
+Moins de captchas : Epic en demande surtout aux VPN. Faites passer l'application hors du
+VPN (« split tunneling »). Avec Mullvad : engrenage › Split tunneling › Find another app ›
+EpicGamesClaimer.exe, puis relancez-le. Autres VPN : voir le guide en ligne (ci-dessous).
 Le bouton « Vérifier ma connexion » du tableau de bord vous dit si c'est réglé.
 
 Tableau de bord et réglages
@@ -42,3 +44,7 @@ Bon à savoir
 - Le dossier « data » contient vos sessions Epic et Steam : ne le partagez pas.
   Supprimez-le pour tout oublier. Journal : data\claimer.log
 - Réglages avancés (port, navigateur) : copiez « .env.example » en « .env ».
+
+Guide complet, mises à jour et dépannage
+----------------------------------------
+https://github.com/hoesaek/Epic-Games-Claimer

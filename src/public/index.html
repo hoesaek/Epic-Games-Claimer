@@ -155,7 +155,7 @@
 
   <section class="card">
     <h2>Moins de captchas</h2>
-    <p class="muted">Epic demande surtout un captcha aux connexions de VPN ou de serveurs. Si vous utilisez Mullvad, excluez l’application du VPN&nbsp;: icône d’engrenage › <b>Split tunneling</b> › <b>Find another app</b> › choisissez <code id="exe">EpicGamesClaimer.exe</code>. Le navigateur qu’elle ouvre est exclu avec elle&nbsp;; le reste de votre trafic reste protégé.</p>
+    <p class="muted">Epic demande surtout un captcha aux connexions de VPN ou de serveurs. Si vous utilisez un VPN, faites passer l’application hors du VPN («&nbsp;split tunneling&nbsp;»)&nbsp;; le reste de votre trafic reste protégé. Mullvad&nbsp;: icône d’engrenage › <b>Split tunneling</b> › <b>Find another app</b> › choisissez <code id="exe">EpicGamesClaimer.exe</code>&nbsp;; le navigateur qu’elle ouvre est exclu avec elle. Autres VPN&nbsp;: <a href="https://github.com/hoesaek/Epic-Games-Claimer#vpn-et-captchas" target="_blank" rel="noopener">voir le guide</a>.</p>
     <button id="connection">Vérifier ma connexion</button>
     <div class="result" id="connection-result" role="status"></div>
   </section>
@@ -327,9 +327,12 @@ $('connection').onclick = async () => {
   $('connection-result').textContent = 'Vérification…';
   try {
     const c = await post('/api/connection');
+    const via = [c.organization, c.country].filter(Boolean).join(', ') || 'fournisseur inconnu';
     $('connection-result').textContent = c.viaMullvad
       ? `⚠ L’application passe par Mullvad (${c.country ?? 'pays inconnu'}) : Epic vous demandera plus souvent un captcha. Excluez-la comme indiqué ci-dessus, puis relancez-la.`
-      : `✓ Connexion directe (${c.organization ?? c.country ?? 'fournisseur inconnu'}) : c’est l’idéal pour éviter les captchas.`;
+      : c.blocklisted
+        ? `⚠ Sortie par ${via} : cette adresse figure sur des listes de blocage, comme souvent celles des VPN et des serveurs. Attendez-vous à des captchas ; si vous utilisez un VPN, excluez-en l’application.`
+        : `✓ Sortie par ${via}. Si c’est votre fournisseur d’accès, c’est l’idéal ; si c’est le nom de votre VPN, excluez-en l’application.`;
   } catch (error) { $('connection-result').textContent = `Vérification impossible : ${error.message}`; }
 };
 

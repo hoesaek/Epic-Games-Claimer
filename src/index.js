@@ -147,9 +147,15 @@ const routes = {
         return { results };
     },
     'POST /api/connection': async () => {
-        // Mullvad's own service says whether this connection goes through its VPN.
+        // Mullvad's service says whether this connection goes through its VPN, and whether the
+        // address is on blocklists (what VPN and server addresses usually are).
         const answer = await fetch('https://am.i.mullvad.net/json', { signal: AbortSignal.timeout(15_000) }).then((r) => r.json());
-        return { viaMullvad: Boolean(answer.mullvad_exit_ip), country: answer.country ?? null, organization: answer.organization ?? null };
+        return {
+            viaMullvad: Boolean(answer.mullvad_exit_ip),
+            blocklisted: Boolean(answer.blacklisted?.blacklisted),
+            country: answer.country ?? null,
+            organization: answer.organization ?? null,
+        };
     },
     'POST /api/quit': () => {
         setTimeout(shutdown, 300);

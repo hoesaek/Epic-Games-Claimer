@@ -44,10 +44,15 @@ jobs:
     permissions:
       contents: write
     steps:
+      - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
         with:
           path: dist
           merge-multiple: true
-      - run: gh release create "$GITHUB_REF_NAME" dist/*.zip --repo "$GITHUB_REPOSITORY" --title "$GITHUB_REF_NAME" --generate-notes
+      - name: Release notes with checksums
+        run: |
+          (cd dist && sha256sum *.zip > SHA256SUMS.txt)
+          { cat .github/release-notes.md; printf '\n### Empreintes SHA-256\n\n```\n'; cat dist/SHA256SUMS.txt; printf '```\n'; } > notes.md
+      - run: gh release create "$GITHUB_REF_NAME" dist/*.zip dist/SHA256SUMS.txt --repo "$GITHUB_REPOSITORY" --title "Epic Games Claimer $GITHUB_REF_NAME" --notes-file notes.md --generate-notes
         env:
           GH_TOKEN: ${{ github.token }}
