@@ -24,6 +24,7 @@ function migrate(old) {
 
 export async function openStore(dataDir) {
     const file = path.join(dataDir, 'state.json');
+    let lastSeen = 0;
     let state;
     try {
         const raw = JSON.parse(await fs.readFile(file, 'utf8'));
@@ -69,7 +70,9 @@ export async function openStore(dataDir) {
         /** Records a new offer, or refreshes what may have changed (dates, title, link). */
         async upsert(offer) {
             const k = key(offer.store, offer.id);
-            const now = new Date().toISOString();
+            // Strictly increasing, so that games found together keep the order they were found in.
+            lastSeen = Math.max(Date.now(), lastSeen + 1);
+            const now = new Date(lastSeen).toISOString();
             const existing = mine(state.items[k]) ? state.items[k] : null;
             const fields = Object.fromEntries(Object.entries(offer).filter(([, v]) => v !== undefined && v !== null));
             state.items[k] = existing

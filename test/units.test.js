@@ -105,3 +105,16 @@ test('browser: the default one when Chromium-based, else Brave, Chrome or Edge',
     assert.equal(findBrowser({ env, exists, preferred: 'C:\\Firefox\\firefox.exe' }), brave);
     assert.equal(findBrowser({ env: { ...env, CHROMIUM_PATH: 'C:\\absent.exe' }, exists }), undefined);
 });
+
+test('store: games found in the same millisecond keep the order they were found in', async () => {
+    const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'egc-order-'));
+    const store = await openStore(dir);
+    const realNow = Date.now;
+    Date.now = () => 1_800_000_000_000;
+    try {
+        for (const id of ['a', 'b', 'c']) await store.upsert({ store: 'epic', id, title: id, kind: 'giveaway', url: 'x' });
+    } finally { Date.now = realNow; }
+    const seen = ['a', 'b', 'c'].map((id) => store.get('epic', id).seen);
+    assert.deepEqual([...seen].sort(), seen);
+    assert.equal(new Set(seen).size, 3);
+});
