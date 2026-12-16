@@ -30,12 +30,50 @@ const frameCheckout = ({ price = '€0.00', button = 'Add to library', silent = 
         };
     </script>`;
 
+/** December 2026 age gate: three drop-down lists in a dialog; the page behind it is inert. */
+const AGE_DIALOG = `<div role="dialog" id="gate"><h2>Enter your date of birth to continue</h2>
+    <div role="combobox" aria-label="Month" aria-haspopup="listbox" tabindex="0">MM</div>
+    <div role="combobox" aria-label="Day" aria-haspopup="listbox" tabindex="0">DD</div>
+    <div role="combobox" aria-label="Year" aria-haspopup="listbox" tabindex="0">YYYY</div>
+    <button>Back to Store</button><button id="gate-continue" disabled>Continue</button></div>
+    <script>
+        const pad = (n) => String(n).padStart(2, '0');
+        const values = { Month: Array.from({ length: 12 }, (_, i) => pad(i + 1)), Day: Array.from({ length: 31 }, (_, i) => pad(i + 1)), Year: Array.from({ length: 121 }, (_, i) => String(2026 - i)) };
+        for (const box of document.querySelectorAll('#gate [role="combobox"]')) box.onclick = () => {
+            document.querySelector('[role="listbox"]')?.remove();
+            const list = document.createElement('div');
+            list.setAttribute('role', 'listbox');
+            list.style.cssText = 'max-height:120px;overflow:auto';
+            for (const value of values[box.getAttribute('aria-label')]) {
+                const option = document.createElement('div');
+                option.setAttribute('role', 'option');
+                option.textContent = value;
+                option.onclick = () => {
+                    box.textContent = value;
+                    box.dataset.set = value;
+                    list.remove();
+                    document.getElementById('gate-continue').disabled = document.querySelectorAll('#gate [data-set]').length < 3;
+                };
+                list.append(option);
+            }
+            document.body.append(list);
+        };
+        document.getElementById('gate-continue').onclick = () => {
+            window.birth = [...document.querySelectorAll('#gate [data-set]')].map((box) => box.dataset.set).join('/');
+            document.getElementById('gate').remove();
+            document.getElementById('main').removeAttribute('inert');
+        };
+    </script>`;
+
 /** Product page: hashed class names, "Get" brings Epic's security check on some accounts. */
-const product = ({ label = 'Get', captcha = false, ageGate = false, legacy = false, checkout = {} }) => `
+const product = ({ label = 'Get', captcha = false, ageGate = false, newGate = false, legacy = false, instant = false, signedOut = false, checkout = {} }) => `
     ${ageGate ? '<button id="age">Continue</button>' : ''}
+    ${newGate ? AGE_DIALOG : ''}
+    <div id="main" ${newGate ? 'inert' : ''}>
     <h1>Jeu de test</h1>
-    <button ${legacy ? 'data-testid="purchase-cta-button"' : 'class="eds_1 _sidebarBuyButton_i0oc6_33"'} ${ageGate ? 'hidden' : ''}>Loading</button>
+    <button ${legacy ? 'data-testid="purchase-cta-button"' : 'class="eds_370_3ezmi30 _sidebarBuyButton_i0oc6_33"'} ${ageGate ? 'hidden' : ''}>Loading</button>
     <button class="eds_1">Add to Cart</button>
+    </div>
     ${challenge('talon_container_egs_quick_purchase_prod')}
     <script>
         const cta = document.querySelector('[class*="BuyButton"], [data-testid="purchase-cta-button"]');
@@ -50,7 +88,16 @@ const product = ({ label = 'Get', captcha = false, ageGate = false, legacy = fal
             document.body.append(frame);
         }
         window.solve = () => { talon.style.top = '-10000px'; openCheckout(); };
-        cta.onclick = () => { window.clicked = true; if (${captcha}) talon.style.top = '50px'; else openCheckout(); };
+        cta.onclick = () => {
+            window.clicked = true;
+            // Expired session: Epic's "Welcome back" page. Free game: added at once, no checkout.
+            if (${signedOut}) return void (location.href = 'https://www.epicgames.com/id/login/switch-account?lang=en-US');
+            if (${instant}) {
+                cta.textContent = 'In Library';
+                return void document.body.insertAdjacentHTML('beforeend', '<div role="dialog"><p>FINAL STEP</p><h2>Is Epic Games Launcher installed?</h2><button>Yes, it is installed</button></div>');
+            }
+            if (${captcha}) talon.style.top = '50px'; else openCheckout();
+        };
     </script>`;
 
 /** Checkout page opened by the direct link: full page, a struck-through original price. */
@@ -71,7 +118,7 @@ const purchase = ({ total = '€0.00', captcha = false, owned = false, empty = f
 
 const EPIC = {
     normal: product({}), legacy: product({ legacy: true }), owned: product({ label: 'In Library' }), paid: product({ label: 'Buy Now' }),
-    age: product({ ageGate: true }), captcha: product({ captcha: true }), silent: product({ checkout: { silent: true } }),
+    age: product({ ageGate: true }), gate: product({ newGate: true }), instant: product({ instant: true }), signedout: product({ signedOut: true }), captcha: product({ captcha: true }), silent: product({ checkout: { silent: true } }),
     'not-free': product({ checkout: { price: '€19.99', button: 'Place Order' } }),
 };
 const PURCHASE = {
@@ -102,11 +149,13 @@ describe('store pages', { skip: !executable && 'aucun navigateur Chromium' }, ()
     let context;
     let page;
     let epicLoggedIn = true;
+    let loginPage = 'auto'; // Epic's sign-in page: comes back by itself, or "Welcome back"
     let steamLoggedIn = true;
     const asked = [];
     const cfg = {
         pollInterval: 50, catalogMaxPages: 10, listTimeout: 1500,
-        pageTimeout: 6000, loginTimeout: 8000, orderTimeout: 6000, captchaTimeout: 6000,
+        // Generous: a busy PC makes the browser slow, and only failure cases wait this long.
+        pageTimeout: 10000, loginTimeout: 10000, orderTimeout: 10000, captchaTimeout: 6000,
     };
     const deps = { cfg, log: () => {}, askHuman: async (message) => { asked.push(message); }, interactive: true };
     const background = { ...deps, interactive: false };
@@ -114,14 +163,15 @@ describe('store pages', { skip: !executable && 'aucun navigateur Chromium' }, ()
     const giveaway = (id) => offer(id, { kind: 'giveaway', namespace: 'ns', offerId: id });
     const solveSoon = () => ({ ...deps, askHuman: async () => { setTimeout(() => page.evaluate(() => window.solve()).catch(() => {}), 300); } });
 
+    const EG1 = { name: 'EPIC_EG1', value: 'token', domain: '.store.epicgames.com', path: '/', expires: -1 };
     before(async () => {
         const profileDir = await fs.mkdtemp(path.join(os.tmpdir(), 'egc-pages-'));
         context = await openBrowser({
             executable, profileDir, timeout: cfg.pageTimeout, headless: process.env.HEADED !== '1',
-            cookies: [{ name: 'session', value: 'kept', domain: '.epicgames.com', path: '/', expires: -1 }],
+            cookies: [{ name: 'session', value: 'kept', domain: '.epicgames.com', path: '/', expires: -1 }, EG1],
             extraCookies: [...epic.cookies, ...steam.cookies],
         });
-        await context.route('**/*', (route) => {
+        await context.route('**/*', async (route) => {
             const url = new URL(route.request().url());
             const html = (body) => route.fulfill({ contentType: 'text/html; charset=utf-8', body: `<!doctype html><body>${body}</body>` });
             if (url.hostname.endsWith('hcaptcha.com')) return html('captcha');
@@ -131,8 +181,16 @@ describe('store pages', { skip: !executable && 'aucun navigateur Chromium' }, ()
                 const app = /^\/app\/(\d+)/.exec(url.pathname)?.[1];
                 return html(steamPage(app ? STEAM[app] ?? '' : '', steamLoggedIn));
             }
-            if (url.pathname === '/id/login') return html('<script>setTimeout(() => location.href = "https://store.epicgames.com/en-US/free-games?done=1", 300)</script>');
+            if (url.pathname === '/id/login/password') return html('<p>Password</p><input type="password" name="password">');
+            if (url.pathname.startsWith('/id/login/')) return html('<h1>Welcome back</h1>');
+            if (url.pathname === '/id/login') {
+                if (loginPage === 'auto') return html('<script>setTimeout(() => location.href = "https://store.epicgames.com/en-US/free-games?done=1", 300)</script>');
+                const next = loginPage === 'chooser' ? 'https://store.epicgames.com/en-US/free-games?renewed=1' : 'https://www.epicgames.com/id/login/password';
+                return html(`<h1>Welcome back</h1><div role="button" data-testid="account-0a1b" onclick="location.href = '${next}'">T Testeur t***@example.com</div>
+                    <button data-testid="use-different-account">Use another account</button><button data-testid="manage-accounts">Manage accounts</button>`);
+            }
             if (url.pathname === '/en-US/free-games') {
+                if (url.searchParams.has('renewed')) await context.addCookies([EG1]);
                 if (url.searchParams.has('done')) epicLoggedIn = true;
                 return html(`<egs-navigation isloggedin="${epicLoggedIn}" displayname="Testeur"></egs-navigation>`);
             }
@@ -171,6 +229,40 @@ describe('store pages', { skip: !executable && 'aucun navigateur Chromium' }, ()
         assert.equal(await epic.checkLogin(page, deps), 'Testeur');
         assert.equal(asked.length, before);
         await context.clearCookies({ name: 'EPIC_SSO_RM' });
+    });
+
+    test('Epic: the store shows the account but its token expired: the remembered account is picked, never a password', async () => {
+        await context.addCookies([{ name: 'EPIC_SSO_RM', value: 'x', domain: '.epicgames.com', path: '/' }]);
+        const before = asked.length;
+        try {
+            loginPage = 'chooser';
+            await context.clearCookies({ name: 'EPIC_EG1' });
+            assert.equal(await epic.checkLogin(page, deps), 'Testeur');
+            assert.ok((await context.cookies('https://store.epicgames.com')).some((c) => c.name === 'EPIC_EG1'), 'session renewed');
+
+            loginPage = 'password';
+            await context.clearCookies({ name: 'EPIC_EG1' });
+            assert.equal(await epic.checkLogin(page, deps), null, 'a password is left to the user');
+            assert.equal(await page.locator('input[type="password"]').inputValue(), '', 'nothing typed');
+            assert.equal(asked.length, before);
+        } finally {
+            loginPage = 'auto';
+            await context.clearCookies({ name: 'EPIC_SSO_RM' });
+            await context.addCookies([EG1]);
+        }
+    });
+
+    test('Epic product page: December 2026 age gate over an inert page, and games added at once', async () => {
+        assert.deepEqual(await epic.claim(page, offer('gate'), background), { status: 'claimed' });
+        const started = Date.now();
+        assert.deepEqual(await epic.claim(page, offer('instant'), background), { status: 'claimed' });
+        assert.ok(Date.now() - started < 4000, `no waiting for an order page (${Date.now() - started} ms)`);
+    });
+
+    test('Epic product page: "Get" leading to the sign-in page is a session problem, not a failed game', async () => {
+        const result = await epic.claim(page, offer('signedout'), background);
+        assert.equal(result.login, true);
+        assert.equal(result.status, 'failed');
     });
 
     test('Epic giveaway: straight to the checkout, the struck-through price does not matter', async () => {

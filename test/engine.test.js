@@ -5,7 +5,7 @@ import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { test } from 'node:test';
-import { createEngine } from '../src/engine.js';
+import { createEngine, reason } from '../src/engine.js';
 import { openSettings } from '../src/settings.js';
 import { openStore } from '../src/store.js';
 
@@ -29,7 +29,7 @@ async function setup(settingsChanges = {}) {
             offers: state[name].offers.map((id) => ({ store: name, id, title: id, kind: name === 'epic' ? 'giveaway' : 'promo', url: `https://${name}/${id}` })),
             nextStart: state[name].nextStart,
         }),
-        checkLogin: async () => state[name].user,
+        checkLogin: async () => (typeof state[name].user === 'function' ? state[name].user() : state[name].user),
         waitForLogin: async (page, deps) => {
             calls.logins.push(name);
             await deps.askHuman(`Connectez-vous à ${label}`);
@@ -38,7 +38,8 @@ async function setup(settingsChanges = {}) {
         },
         claim: async (page, item, deps) => {
             calls.claims.push(`${item.id}:${deps.interactive ? 'fenêtre' : 'invisible'}`);
-            return state[name].results[item.id] ?? { status: 'claimed' };
+            const result = state[name].results[item.id];
+            return (typeof result === 'function' ? result() : result) ?? { status: 'claimed' };
         },
         isOwned: async (page, item) => state[name].owned.has(item.id),
         checkoutLink: (item) => `https://checkout.${name}/${item.id}`,
@@ -212,4 +213,45 @@ test('three failures in a row end the series; the release time is scheduled', as
     assert.deepEqual(calls.claims, ['f1:invisible', 'f2:invisible', 'f3:invisible']);
     assert.equal(store.get('epic', 'f1').attempts, 1);
     assert.ok(later.some((t) => t.ms > 3_600_000 && t.ms < 3_700_000), 'a check right after the release');
+});
+
+test('a session that ends during a pass is renewed once; it is never the game\'s fault', async () => {
+    const { engine, calls, state, check, store } = await setup();
+    state.epic.offers = ['e1', 'e2', 'e3'];
+    let first = true;
+    state.epic.results.e1 = () => (first ? ((first = false), { status: 'failed', detail: 'la session Epic a expiré', login: true }) : undefined);
+    await check();
+    assert.deepEqual(calls.claims, ['e1:invisible', 'e2:invisible', 'e3:invisible'], 'renewed: the pass goes on');
+    assert.equal(store.get('epic', 'e1').status, 'pending', 'left for the next pass, no failure counted');
+    assert.equal(store.get('epic', 'e1').attempts ?? 0, 0);
+    assert.equal(engine.status.needsLogin.epic, undefined);
+    await check();
+    assert.equal(store.get('epic', 'e1').status, 'claimed');
+
+    // Renewal impossible (password asked): the pass stops and the user is asked, once.
+    const other = await setup();
+    let calls2 = 0;
+    other.state.epic.user = () => (++calls2 === 1 ? 'Testeur' : null);
+    other.state.epic.offers = ['g1', 'g2'];
+    other.state.epic.results.g1 = { status: 'failed', detail: 'la session Epic a expiré', login: true };
+    await other.check();
+    assert.deepEqual(other.calls.claims, ['g1:invisible']);
+    assert.equal(other.store.get('epic', 'g1').attempts ?? 0, 0);
+    assert.equal(other.engine.status.needsLogin.epic, true);
+    assert.deepEqual(other.calls.remote.map((e) => e.title), ['Connexion Epic Games requise']);
+});
+
+test('catalog: only games added count toward the daily pace', async () => {
+    const { calls, state, check, store } = await setup({ epicCatalog: true, catalogPerDay: 2 });
+    state.epic.catalog = ['c1', 'c2', 'c3'];
+    state.epic.results.c1 = { status: 'failed', detail: 'refus' };
+    await check();
+    assert.deepEqual(calls.claims, ['c1:invisible', 'c2:invisible']);
+    assert.equal(store.catalog('epic').count, 1);
+});
+
+test('errors are told in one readable line', () => {
+    const error = new Error('locator.click: Timeout 60000ms exceeded.\nCall log:\n\x1b[2m  - waiting for locator\x1b[22m');
+    assert.equal(reason(error), 'locator.click: Timeout 60000ms exceeded.');
+    assert.equal(reason('\x1b[31mrefus\x1b[0m'), 'refus');
 });

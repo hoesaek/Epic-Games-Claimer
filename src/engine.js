@@ -9,6 +9,9 @@
 //   first captcha.
 import { FINAL } from './store.js';
 
+/** An error as one readable line: no call log, no terminal colours. */
+export const reason = (error) => String(error?.message ?? error).split('\n')[0].replace(/\x1b\[[0-9;]*m/g, '').trim();
+
 const MINUTE = 60_000;
 const HOUR = 60 * MINUTE;
 const PRESENT_IDLE = 90; // seconds without input after which the user is "away"
@@ -196,7 +199,7 @@ export function createEngine({
     };
 
     async function ensureLogin(st, page, deps) {
-        const user = await st.checkLogin(page, deps);
+        const user = await st.checkLogin(page, { ...deps, account: store.account(st.name) });
         if (user) {
             await store.setAccount(st.name, user);
             delete status.needsLogin[st.name];
@@ -247,6 +250,7 @@ export function createEngine({
     /** Claims items one after the other. Returns true when the series must stop. */
     async function claimAll(st, items, page, deps, { catalog = false } = {}) {
         let failures = 0;
+        let renewed = false;
         for (const [index, item] of items.entries()) {
             if (index > 0) await pause();
             status.running.current = item.title;
@@ -257,17 +261,24 @@ export function createEngine({
                 result = await st.claim(page, item, deps);
             } catch (error) {
                 if (isWindowClosed(error)) throw error;
-                result = { status: 'failed', detail: error.message };
+                result = { status: 'failed', detail: reason(error) };
+            }
+            if (result.login) {
+                // The session ended during the pass: not the game's fault. Renew it once, else ask.
+                const user = !renewed && await st.checkLogin(page, { ...deps, account: store.account(st.name) }).catch(() => null);
+                renewed = true;
+                if (user) {
+                    log('INFO', `Session ${st.label} renouvelée.`);
+                    continue;
+                }
+                flagLogin(st);
+                return true;
             }
             await handle(st, item, result, deps);
-            if (catalog) {
+            if (catalog && result.status === 'claimed') { // the daily pace counts games added
                 const catalogState = store.catalog('epic');
                 const today = dayKey(now());
                 await store.setCatalog('epic', { day: today, count: (catalogState.day === today ? catalogState.count ?? 0 : 0) + 1 });
-            }
-            if (result.login) {
-                flagLogin(st);
-                return true;
             }
             if (result.blocked && !deps.interactive) {
                 if (catalog) {
@@ -373,8 +384,8 @@ export function createEngine({
         onChange();
         done = pass(mode, options)
             .catch((error) => {
-                status.lastError = error.message;
-                log('ERROR', `Récupération interrompue : ${error.message}`);
+                status.lastError = reason(error);
+                log('ERROR', `Récupération interrompue : ${reason(error)}`);
             })
             .finally(() => {
                 flushCatalogClaims();
@@ -420,7 +431,7 @@ export function createEngine({
                     }
                     if (nextStart && (!next || nextStart < next)) next = nextStart;
                 } catch (error) {
-                    log('WARNING', `${st.label} : ${error.message}`);
+                    log('WARNING', `${st.label} : ${reason(error)}`);
                 }
             }
             status.lastCheck = now().toISOString();

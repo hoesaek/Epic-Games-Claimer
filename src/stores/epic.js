@@ -89,11 +89,49 @@ async function readUser(page, timeout, settle = 8000) {
 }
 
 /**
- * User name, null when signed out, undefined when Epic shows a security check instead.
- * Access tokens only last 8 hours: when the store shows a signed-out page but the "remember
- * me" cookie is there, Epic's login page renews the session by itself and comes back.
+ * Whether the store's access token is there and not about to expire. Since December 2026 the
+ * store keeps showing the account once it has expired, and "Get" then leads to the sign-in page.
  */
-export async function checkLogin(page, { cfg }) {
+async function sessionValid(page) {
+    const token = (await page.context().cookies('https://store.epicgames.com')).find((cookie) => cookie.name === 'EPIC_EG1');
+    return Boolean(token) && (token.expires === -1 || token.expires * 1000 > Date.now() + 10 * 60_000);
+}
+
+/**
+ * Renews an expired session from Epic's "remember me" (tokens only last 8 hours). Epic's
+ * sign-in page either comes back by itself, or shows "Welcome back" with the remembered
+ * account, which is picked. No password is ever typed: a password, a code or a security check
+ * is left to the user.
+ */
+async function renewSession(page, { cfg, account }) {
+    const remembered = (await page.context().cookies('https://www.epicgames.com')).some((cookie) => cookie.name === 'EPIC_SSO_RM');
+    if (!remembered) return false;
+    await goto(page, LOGIN_URL);
+    let picked = false;
+    const deadline = Date.now() + 30_000;
+    while (Date.now() < deadline) {
+        await sleep(cfg.pollInterval);
+        if (page.isClosed()) throw new WindowClosed();
+        if (new URL(page.url()).hostname === 'store.epicgames.com') {
+            if (await sessionValid(page)) return true;
+            continue; // the token is set at the end of the way back
+        }
+        if (await visible(page.locator(`input[type="password"], input[name="code"], ${HUMAN_CHECK}`))) return false;
+        if (picked) continue;
+        const tiles = page.locator('[data-testid^="account-"]');
+        const count = await tiles.count().catch(() => 0);
+        if (!count) continue;
+        const tile = count === 1 ? tiles.first() : account ? tiles.filter({ hasText: account }).first() : null;
+        if (!tile || !await tile.count()) return false; // several accounts: the user chooses
+        await tile.click({ timeout: 10_000, noWaitAfter: true }).catch(() => {});
+        picked = true;
+    }
+    return false;
+}
+
+/** User name, null when signed out, undefined when Epic shows a security check instead. */
+export async function checkLogin(page, deps) {
+    const { cfg } = deps;
     await goto(page, FREE_GAMES_URL);
     let user;
     try {
@@ -102,17 +140,10 @@ export async function checkLogin(page, { cfg }) {
         if (page.isClosed()) throw new WindowClosed();
         return undefined;
     }
-    if (user) return user;
-    const remembered = (await page.context().cookies('https://www.epicgames.com')).some((cookie) => cookie.name === 'EPIC_SSO_RM');
-    if (!remembered) return null;
-    await goto(page, LOGIN_URL);
-    const deadline = Date.now() + 20_000;
-    while (Date.now() < deadline) {
-        await sleep(cfg.pollInterval);
-        if (page.isClosed()) throw new WindowClosed();
-        if (new URL(page.url()).hostname === 'store.epicgames.com') return readUser(page, cfg.pageTimeout).catch(() => null);
-    }
-    return null;
+    if (user && await sessionValid(page)) return user;
+    if (!await renewSession(page, deps)) return null;
+    await goto(page, FREE_GAMES_URL);
+    return readUser(page, cfg.pageTimeout).catch(() => null);
 }
 
 /** In a visible window: waits for the user to pass a security check and to sign in. */
@@ -148,14 +179,31 @@ export async function waitForLogin(page, deps) {
 }
 
 async function passAgeGate(page) {
-    if (await page.locator('[data-testid="AgeSelect"]').count()) {
+    // Since December 2026: a dialog with three drop-down lists (month, day, year).
+    const fields = page.locator('[role="dialog"] [role="combobox"]');
+    const count = await fields.count();
+    for (let i = 0; i < count; i++) {
+        const field = fields.nth(i);
+        const year = /year/i.test(await field.getAttribute('aria-label') ?? '');
+        await field.click({ timeout: 5000 });
+        const options = page.locator('[role="option"]');
+        await options.first().waitFor({ timeout: 5000 });
+        const option = year ? options.filter({ hasText: /^1987$/ }).first() : options.first();
+        await option.scrollIntoViewIfNeeded().catch(() => {});
+        await option.click({ timeout: 5000 });
+    }
+    if (!count && await page.locator('[data-testid="AgeSelect"]').count()) {
         for (const [field, value] of [['month', '01'], ['day', '01'], ['year', '1987']]) {
             await page.locator(`#${field}_toggle`).click();
             await page.locator(`#${field}_menu li:has-text("${value}")`).click();
         }
     }
-    await page.locator('button:has-text("Continue")').first().click({ delay: 100 });
+    await page.locator('[role="dialog"] button:has-text("Continue"), button:has-text("Continue")').first().click({ delay: 100, timeout: 5000 });
 }
+
+const AGE_GATE = '[role="dialog"]:has([role="combobox"]), [data-testid="AgeSelect"], button:has-text("Continue")';
+/** The button is there but unusable while a dialog (the age gate) makes the page inert. */
+const inert = (cta) => cta.evaluate((button) => Boolean(button.closest('[inert]'))).catch(() => false);
 
 /** Opens a product page and returns its main button with its lower-cased label. */
 async function openProduct(page, url, cfg) {
@@ -166,17 +214,17 @@ async function openProduct(page, url, cfg) {
     const deadline = Date.now() + cfg.pageTimeout;
     while (Date.now() < deadline) {
         if (page.isClosed()) throw new WindowClosed();
-        if (await visible(cta)) {
+        if (await visible(cta) && !await inert(cta)) {
             const text = (await cta.innerText().catch(() => '')).trim().toLowerCase();
             if (text && !text.startsWith('loading')) return { cta, label: text };
-        } else if (ageGateTries < 3 && Date.now() - lastAgeGate > 2000 && await visible(page.locator('button:has-text("Continue")'))) {
+        } else if (ageGateTries < 3 && Date.now() - lastAgeGate > 2000 && await visible(page.locator(AGE_GATE))) {
             ageGateTries++;
             lastAgeGate = Date.now();
             await passAgeGate(page).catch(() => {});
         }
         await sleep(cfg.pollInterval);
     }
-    throw new Error('bouton « Get » introuvable sur la page du jeu');
+    throw new Error(await inert(cta) ? 'la page du jeu reste masquée par une fenêtre (âge…)' : 'bouton « Get » introuvable sur la page du jeu');
 }
 
 async function describe(page, item) {
@@ -221,6 +269,8 @@ async function checkout(page, deps, isOwnedNow = async () => false) {
 
     while (Date.now() < deadline) {
         if (page.isClosed()) throw new WindowClosed();
+        const at = new URL(page.url());
+        if (at.hostname === 'www.epicgames.com' && at.pathname.startsWith('/id/')) return { status: 'failed', detail: 'la session Epic a expiré', login: true };
         const size = await page.evaluate(() => [innerWidth, innerHeight]).catch(() => [1280, 800]);
         let human = false;
         let agree = null;
@@ -239,7 +289,8 @@ async function checkout(page, deps, isOwnedNow = async () => false) {
             if (!order && await visible(button) && await button.first().isEnabled().catch(() => false)) order = { button: button.first(), frame };
         }
         if (human || agree || order) actionable = true;
-        if (ordered && !human && await isOwnedNow()) return { status: 'claimed' };
+        // Free games are now often added at once: "In Library", then "Is Epic Games Launcher installed?".
+        if (!human && (await isOwnedNow() || await visible(page.locator('text=/Is Epic Games Launcher installed/i')))) return { status: 'claimed' };
 
         if (human) {
             if (!interactive) return { status: 'failed', detail: 'captcha demandé par Epic', blocked: true };
@@ -288,7 +339,7 @@ async function claimFromProductPage(page, item, deps) {
     // Only "Get" is ever clicked, so a paid item can never be ordered.
     if (text !== 'get') return { status: 'failed', detail: `bouton inattendu « ${text} »` };
     if (cfg.dryRun) return { status: 'skipped' };
-    await cta.click({ delay: 20 });
+    await cta.click({ delay: 20, timeout: 15_000 });
     const optional = (selector, action) => page.locator(selector).first().waitFor({ timeout: 8000 }).then(action).catch(() => {});
     optional('button:has-text("Continue")', () => page.locator('button:has-text("Continue")').first().click());
     optional('button:has-text("Yes, buy now")', () => page.locator('button:has-text("Yes, buy now")').click());
