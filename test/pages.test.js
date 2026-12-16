@@ -186,7 +186,7 @@ describe('store pages', { skip: !executable && 'aucun navigateur Chromium' }, ()
             if (url.pathname === '/id/login') {
                 if (loginPage === 'auto') return html('<script>setTimeout(() => location.href = "https://store.epicgames.com/en-US/free-games?done=1", 300)</script>');
                 const next = loginPage === 'chooser' ? 'https://store.epicgames.com/en-US/free-games?renewed=1' : 'https://www.epicgames.com/id/login/password';
-                return html(`<h1>Welcome back</h1><div role="button" data-testid="account-0a1b" onclick="location.href = '${next}'">T Testeur t***@example.com</div>
+                return html(`<h1>Welcome back</h1><div role="button" id="account-0a1b" onclick="location.href = '${next}'">T Testeur t***@example.com</div>
                     <button data-testid="use-different-account">Use another account</button><button data-testid="manage-accounts">Manage accounts</button>`);
             }
             if (url.pathname === '/en-US/free-games') {

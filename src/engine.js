@@ -265,7 +265,7 @@ export function createEngine({
             }
             if (result.login) {
                 // The session ended during the pass: not the game's fault. Renew it once, else ask.
-                const user = !renewed && await st.checkLogin(page, { ...deps, account: store.account(st.name) }).catch(() => null);
+                const user = !renewed && await st.checkLogin(page, { ...deps, account: store.account(st.name), renew: true }).catch(() => null);
                 renewed = true;
                 if (user) {
                     log('INFO', `Session ${st.label} renouvelée.`);

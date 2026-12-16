@@ -118,18 +118,25 @@ async function renewSession(page, { cfg, account }) {
         }
         if (await visible(page.locator(`input[type="password"], input[name="code"], ${HUMAN_CHECK}`))) return false;
         if (picked) continue;
-        const tiles = page.locator('[data-testid^="account-"]');
+        // December 2026: <div role="button" id="account-<account id>">, one per remembered account.
+        const tiles = page.locator('[role="button"][id^="account-"], [data-testid^="account-"]');
         const count = await tiles.count().catch(() => 0);
-        if (!count) continue;
-        const tile = count === 1 ? tiles.first() : account ? tiles.filter({ hasText: account }).first() : null;
-        if (!tile || !await tile.count()) return false; // several accounts: the user chooses
+        const named = account ? page.locator('[role="button"]').filter({ hasText: account }) : null;
+        let tile = null;
+        if (count === 1) tile = tiles.first();
+        else if (named && await named.count().catch(() => 0)) tile = named.last(); // the innermost one
+        else if (count > 1) return false; // several accounts, none known: the user chooses
+        if (!tile) continue;
         await tile.click({ timeout: 10_000, noWaitAfter: true }).catch(() => {});
         picked = true;
     }
     return false;
 }
 
-/** User name, null when signed out, undefined when Epic shows a security check instead. */
+/**
+ * User name, null when signed out, undefined when Epic shows a security check instead.
+ * `renew`: renew even if the token looks valid (a claim was just sent to the sign-in page).
+ */
 export async function checkLogin(page, deps) {
     const { cfg } = deps;
     await goto(page, FREE_GAMES_URL);
@@ -140,7 +147,7 @@ export async function checkLogin(page, deps) {
         if (page.isClosed()) throw new WindowClosed();
         return undefined;
     }
-    if (user && await sessionValid(page)) return user;
+    if (user && !deps.renew && await sessionValid(page)) return user;
     if (!await renewSession(page, deps)) return null;
     await goto(page, FREE_GAMES_URL);
     return readUser(page, cfg.pageTimeout).catch(() => null);
