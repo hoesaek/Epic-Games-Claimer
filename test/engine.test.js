@@ -283,15 +283,17 @@ test('a store in trouble does not keep the other one from being claimed', async 
     assert.ok(logs.includes('Récupération interrompue : Epic Games : catalogue Epic Games illisible'));
 });
 
-test('steam promotions turned off: what was already found is left alone', async () => {
-    const { calls, state, check, settings } = await setup();
-    state.steam.user = 'Joueur';
+test('steam promotions turned off: the ones already found are left alone, the catalog goes on', async () => {
+    const { calls, state, check, settings, store } = await setup();
     state.steam.offers = ['promo'];
-    state.steam.results.promo = { status: 'failed', detail: 'refus' };
+    state.steam.catalog = ['s1'];
+    await check(); // signed out: the promotion stays to be claimed
+    assert.equal(store.get('steam', 'promo').status, 'pending');
+    await settings.update({ steam: false, steamCatalog: true });
+    state.steam.user = 'Joueur';
+    await store.setAccount('steam', 'Joueur');
     await check();
-    await settings.update({ steam: false });
-    await check();
-    assert.equal(calls.claims.length, 1);
+    assert.deepEqual(calls.claims, ['s1:invisible']);
 });
 
 test('catalog: only games added count toward the daily pace', async () => {
