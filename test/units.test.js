@@ -7,7 +7,7 @@ import { findBrowser } from '../src/browser.js';
 import { loadEnvFile } from '../src/config.js';
 import { openSettings, validate } from '../src/settings.js';
 import { openStore } from '../src/store.js';
-import { checkoutLink, looksFree, parseFeed } from '../src/stores/epic.js';
+import { checkoutLink, looksFree, parseFeed, userLink } from '../src/stores/epic.js';
 import { parseSearch } from '../src/stores/steam.js';
 
 const tempDir = () => fs.mkdtemp(path.join(os.tmpdir(), 'egc-test-'));
@@ -30,6 +30,9 @@ test('epic feed: free giveaways now, next start, never a mere discount', () => {
     assert.equal(nextStart.toISOString(), '2026-12-11T16:00:00.000Z');
     assert.equal(checkoutLink(offers[0]), 'https://store.epicgames.com/purchase?offers=1-ns1-offer1');
     assert.equal(checkoutLink({ url: 'https://store.epicgames.com/en-US/p/x' }), 'https://store.epicgames.com/en-US/p/x');
+    const link = new URL(userLink(offers[0])); // sign-in first: the bare checkout fails in a browser that is not signed in
+    assert.equal(link.origin + link.pathname, 'https://www.epicgames.com/id/login');
+    assert.equal(link.searchParams.get('redirectUrl'), checkoutLink(offers[0]));
 });
 
 test('epic checkout safeguard: the total must be zero, a struck-through price is ignored', () => {

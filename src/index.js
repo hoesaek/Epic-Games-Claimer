@@ -176,6 +176,9 @@ server = createServer({
     },
 });
 
+// Runs for weeks in the background: an unexpected error is written down, it does not end the app.
+process.on('unhandledRejection', (error) => log('ERROR', `Erreur inattendue : ${error?.stack ?? error}`));
+
 for (const signal of ['SIGTERM', 'SIGINT', 'SIGHUP', 'SIGBREAK']) process.once(signal, shutdown);
 
 server.server.on('error', async (error) => {

@@ -37,6 +37,7 @@ export function createConfig(env = process.env) {
         captchaTimeout: seconds('CAPTCHA_TIMEOUT', 600),
         listTimeout: seconds('LIST_TIMEOUT', 30),
         pollInterval: 1000,
+        resendAfter: 20_000, // an order left without any answer is sent again
         catalogMaxPages: 60,
         // Pauses between two claims, so the account does not look like a robot in a hurry.
         claimPause: [seconds('CLAIM_PAUSE_MIN', 20), seconds('CLAIM_PAUSE_MAX', 60)],

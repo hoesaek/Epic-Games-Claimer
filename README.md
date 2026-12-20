@@ -195,6 +195,9 @@ blocage.
 | « aucun navigateur compatible » | Installez ou réparez Edge ou Chrome, ou indiquez `CHROMIUM_PATH` dans `.env`. |
 | Le tableau de bord ne répond pas | Un autre programme utilise peut-être le port 8080 : mettez `PORT=8090` dans `.env`. |
 | Pas de notifications Windows | *Paramètres Windows › Système › Notifications* : autorisez « Epic Games Claimer ». L'Assistant de concentration les masque pendant les jeux. |
+| Le lien ouvre la page de connexion d'Epic | Normal : votre navigateur doit être connecté à Epic pour valider la commande. Connectez-vous, ou cliquez sur votre compte : Epic revient tout seul à la commande. |
+| Epic : « Account id is missing » | Le navigateur n'est pas connecté à Epic. Repassez par la notification ou *Ajouter en 1 clic*. |
+| Presque rien sur Steam | Normal : peu de jeux payants y sont offerts. Les jeux toujours gratuits (Warframe, Path of Exile 2…) n'ont pas de bouton d'ajout au compte : ils s'ajoutent quand vous y jouez. |
 | Steam : « il faut posséder le jeu » | Normal : Steam ne donne un contenu additionnel qu'aux possesseurs du jeu. |
 | Un jeu reste dans « Problèmes » | Lisez le journal (tableau de bord › *Journal d'activité*, ou `data\claimer.log`). Après 4 échecs, l'application abandonne ce jeu. |
 

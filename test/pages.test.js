@@ -116,6 +116,30 @@ const purchase = ({ total = '€0.00', captcha = false, owned = false, empty = f
         };
     </script>`);
 
+/**
+ * Checkout as Epic shows it in the EU (December 2026): the button stays active all along, a
+ * withdrawal notice comes first, then the captcha. A second order cancels the one under way.
+ */
+const withdrawal = ({ error = '' } = {}) => `
+    <h1>Checkout</h1><p>Jeu de test</p><p>Total €0.00</p><button id="order">Add to library</button><p class="payment__errors" id="error" hidden></p>
+    <div id="notice" hidden><p>Right of Withdrawal Information</p><button>Cancel</button><button id="accept">I accept</button></div>
+    ${challenge('talon_container_checkout_free_prod')}
+    <script>
+        const $ = (id) => document.getElementById(id);
+        const talon = $('talon_container_checkout_free_prod');
+        let timer;
+        window.orders = 0;
+        $('order').onclick = () => { window.orders++; clearTimeout(timer); $('notice').hidden = false; };
+        $('accept').onclick = () => { $('notice').hidden = true; setTimeout(() => { talon.style.top = '50px'; }, 200); };
+        window.solve = () => {
+            talon.style.top = '-10000px';
+            timer = setTimeout(() => {
+                if (!${JSON.stringify(error)}) document.body.append('Thanks for your order!');
+                else { $('error').textContent = ${JSON.stringify(error)}; $('error').hidden = false; }
+            }, 1500);
+        };
+    </script>`;
+
 const EPIC = {
     normal: product({}), legacy: product({ legacy: true }), owned: product({ label: 'In Library' }), paid: product({ label: 'Buy Now' }),
     age: product({ ageGate: true }), gate: product({ newGate: true }), instant: product({ instant: true }), signedout: product({ signedOut: true }), captcha: product({ captcha: true }), silent: product({ checkout: { silent: true } }),
@@ -123,7 +147,8 @@ const EPIC = {
 };
 const PURCHASE = {
     direct: purchase({}), 'direct-paid': purchase({ total: '€3.59' }), 'direct-owned': purchase({ owned: true }),
-    'direct-captcha': purchase({ captcha: true }), normal: purchase({ empty: true }),
+    'direct-captcha': purchase({ captcha: true }), withdrawal: withdrawal(), refused: withdrawal({ error: 'Failed to challenge captcha, please try again later.' }),
+    'signed-out': '<h1>400</h1><p>An unexpected error has occurred.</p><p>Account id is missing</p>', normal: purchase({ empty: true }),
 };
 const CATALOG = [[...Array.from({ length: 24 }, (_, i) => `jeu-${i}`), 'un', 'deux-0a1b2c', 'trois'], ['quatre', 'cinq']];
 
@@ -155,7 +180,7 @@ describe('store pages', { skip: !executable && 'aucun navigateur Chromium' }, ()
     const cfg = {
         pollInterval: 50, catalogMaxPages: 10, listTimeout: 1500,
         // Generous: a busy PC makes the browser slow, and only failure cases wait this long.
-        pageTimeout: 10000, loginTimeout: 10000, orderTimeout: 10000, captchaTimeout: 6000,
+        pageTimeout: 10000, loginTimeout: 10000, orderTimeout: 10000, captchaTimeout: 6000, resendAfter: 500,
     };
     const deps = { cfg, log: () => {}, askHuman: async (message) => { asked.push(message); }, interactive: true };
     const background = { ...deps, interactive: false };
@@ -289,6 +314,28 @@ describe('store pages', { skip: !executable && 'aucun navigateur Chromium' }, ()
         const product = await epic.claim(page, offer('captcha'), background);
         assert.deepEqual([product.status, product.blocked], ['failed', true]);
         assert.deepEqual(await epic.claim(page, offer('captcha'), solveSoon()), { status: 'claimed' });
+    });
+
+    test('Epic captcha: once solved, the order is left alone until Epic answers', async () => {
+        assert.deepEqual(await epic.claim(page, giveaway('withdrawal'), solveSoon()), { status: 'claimed' });
+        assert.equal(await page.evaluate(() => window.orders), 1, 'sent once, though its button stays active');
+    });
+
+    test('Epic captcha: what Epic answers is logged and shown to the user', async () => {
+        const messages = [];
+        const solve = solveSoon();
+        const quick = { ...solve, cfg: { ...cfg, orderTimeout: 3000 }, log: (level, message) => messages.push(message),
+            askHuman: async (message) => { messages.push(message); if (/captcha\)/.test(message)) await solve.askHuman(); } };
+        const result = await epic.claim(page, giveaway('refused'), quick);
+        assert.equal(result.status, 'failed');
+        assert.match(result.detail, /Failed to challenge captcha/);
+        assert.ok(messages.some((m) => /^Réponse d’Epic : Failed to challenge captcha/.test(m)), messages.join(' | '));
+        assert.ok(messages.some((m) => /Réessayez dans la fenêtre/.test(m)));
+    });
+
+    test('Epic giveaway: a checkout without an account is a session problem', async () => {
+        const result = await epic.claim(page, giveaway('signed-out'), background);
+        assert.deepEqual([result.status, result.login], ['failed', true]);
     });
 
     test('Epic product page: current and previous layouts, age gate, silent confirmation', async () => {

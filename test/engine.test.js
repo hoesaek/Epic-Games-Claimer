@@ -22,10 +22,11 @@ async function setup(settingsChanges = {}) {
         steam: { user: null, offers: [], results: {}, owned: new Set() },
     };
     const later = [];
+    const logs = [];
     const fake = (name, label) => ({
         name,
         label,
-        discover: async () => ({
+        discover: async () => (state[name].down ? Promise.reject(new Error(`${label} ne répond pas\ndétail`)) : {
             offers: state[name].offers.map((id) => ({ store: name, id, title: id, kind: name === 'epic' ? 'giveaway' : 'promo', url: `https://${name}/${id}` })),
             nextStart: state[name].nextStart,
         }),
@@ -42,7 +43,7 @@ async function setup(settingsChanges = {}) {
             return (typeof result === 'function' ? result() : result) ?? { status: 'claimed' };
         },
         isOwned: async (page, item) => state[name].owned.has(item.id),
-        checkoutLink: (item) => `https://checkout.${name}/${item.id}`,
+        userLink: (item) => `https://checkout.${name}/${item.id}`,
         ...(name === 'epic' ? {
             discoverCatalog: async (page, { limit, priority }) => ({
                 items: state.epic.catalog.filter((id) => priority(id) !== null).slice(0, limit)
@@ -55,7 +56,7 @@ async function setup(settingsChanges = {}) {
         cfg: { dashboardUrl: 'http://127.0.0.1:8080', claimPause: [0, 0] },
         settings,
         store,
-        log: () => {},
+        log: (level, message) => logs.push(message),
         stores: { epic: fake('epic', 'Epic Games'), steam: fake('steam', 'Steam') },
         openBrowser: async ({ headless }) => {
             calls.opened.push(headless ? 'invisible' : 'fenêtre');
@@ -74,7 +75,7 @@ async function setup(settingsChanges = {}) {
     const check = async () => { await engine.check(); await engine.done; };
     const run = async (mode, options) => { engine.start(mode, options); await engine.done; };
     const notes = () => { const all = []; for (let n = engine.takeNote(); n; n = engine.takeNote()) all.push(n); return all; };
-    return { engine, store, settings, calls, state, later, check, run, notes };
+    return { engine, store, settings, calls, state, later, logs, check, run, notes };
 }
 
 test('a new giveaway is claimed invisibly; the user hears of it when back at the PC', async () => {
@@ -171,6 +172,17 @@ test('signed out: told when at the PC, then one window to sign in and claim', as
     assert.equal(engine.attention().count, 0);
 });
 
+test('Epic does not answer: said in the log, and Steam is checked all the same', async () => {
+    const { calls, state, check, store, logs } = await setup();
+    state.epic.down = true;
+    state.steam.user = 'Testeur';
+    state.steam.offers = ['s1'];
+    await check();
+    assert.ok(logs.includes('Epic Games : Epic Games ne répond pas'), logs.join(' | '));
+    assert.deepEqual(calls.claims, ['s1:invisible']);
+    assert.equal(store.get('steam', 's1').status, 'claimed');
+});
+
 test('Steam: offers seen before signing in are claimed once signed in', async () => {
     const { calls, state, check, run, store } = await setup();
     state.steam.offers = ['204450'];
@@ -221,12 +233,10 @@ test('a session that ends during a pass is renewed once; it is never the game\'s
     let first = true;
     state.epic.results.e1 = () => (first ? ((first = false), { status: 'failed', detail: 'la session Epic a expiré', login: true }) : undefined);
     await check();
-    assert.deepEqual(calls.claims, ['e1:invisible', 'e2:invisible', 'e3:invisible'], 'renewed: the pass goes on');
-    assert.equal(store.get('epic', 'e1').status, 'pending', 'left for the next pass, no failure counted');
-    assert.equal(store.get('epic', 'e1').attempts ?? 0, 0);
-    assert.equal(engine.status.needsLogin.epic, undefined);
-    await check();
+    assert.deepEqual(calls.claims, ['e1:invisible', 'e1:invisible', 'e2:invisible', 'e3:invisible'], 'renewed: the same game again, then the others');
     assert.equal(store.get('epic', 'e1').status, 'claimed');
+    assert.equal(store.get('epic', 'e1').attempts ?? 0, 0, 'no failure counted');
+    assert.equal(engine.status.needsLogin.epic, undefined);
 
     // Renewal impossible (password asked): the pass stops and the user is asked, once.
     const other = await setup();

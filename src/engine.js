@@ -85,7 +85,7 @@ export function createEngine({
         onChange();
     }
     const goLink = (item) => `${cfg.dashboardUrl}/go/${encodeURIComponent(`${item.store}:${item.id}`)}`;
-    const directLink = (item) => byName(item.store)?.checkoutLink?.(item) ?? item.url;
+    const directLink = (item) => byName(item.store)?.userLink?.(item) ?? item.url;
 
     /** What waits for the user, in the order it is offered to them. */
     function attention() {
@@ -251,7 +251,8 @@ export function createEngine({
     async function claimAll(st, items, page, deps, { catalog = false } = {}) {
         let failures = 0;
         let renewed = false;
-        for (const [index, item] of items.entries()) {
+        for (let index = 0; index < items.length; index++) {
+            const item = items[index];
             if (index > 0) await pause();
             status.running.current = item.title;
             onChange();
@@ -269,6 +270,7 @@ export function createEngine({
                 renewed = true;
                 if (user) {
                     log('INFO', `Session ${st.label} renouvelée.`);
+                    index--; // the same game again, signed in this time
                     continue;
                 }
                 flagLogin(st);
@@ -414,7 +416,7 @@ export function createEngine({
         if (delay > 0 && delay < 24 * HOUR) releaseTimer = timers.setTimeout(() => check('release'), delay);
     }
 
-    async function check(reason = 'scheduled') {
+    async function check(origin = 'scheduled') {
         if (checking) return;
         checking = true;
         try {
@@ -437,7 +439,7 @@ export function createEngine({
             status.lastCheck = now().toISOString();
             if (settings.get().epicGiveaways) scheduleRelease(next);
             if (plan('background').length) start('background');
-            else if (reason === 'manual') log('INFO', 'Aucun nouveau jeu gratuit pour le moment.');
+            else if (origin === 'manual') log('INFO', 'Aucun nouveau jeu gratuit pour le moment.');
         } finally {
             checking = false;
             onChange();

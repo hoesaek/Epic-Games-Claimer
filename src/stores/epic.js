@@ -21,10 +21,16 @@ export const cookies = [
     { name: 'HasAcceptedAgeGates', value: 'USK:9007199254740991,general:18,EPIC SUGGESTED RATING:18', domain: 'store.epicgames.com', path: '/' },
 ];
 
-/** Opens the checkout of an offer directly: the "one-click" link sent to the user. */
+/** The checkout of an offer. Needs a browser signed in to the store, else "400 Account id is missing". */
 export const checkoutLink = (item) => (item.namespace && item.offerId
     ? `https://store.epicgames.com/purchase?offers=1-${item.namespace}-${item.offerId}`
     : item.url);
+
+/**
+ * The link given to the user, for their own browser. It goes through Epic's sign-in page, which
+ * comes back to the checkout: already signed in, they only confirm their account.
+ */
+export const userLink = (item) => `https://www.epicgames.com/id/login?redirectUrl=${encodeURIComponent(checkoutLink(item))}`;
 
 /** Giveaways free right now, and when the next ones start (mystery games included). */
 export function parseFeed(feed, now = new Date()) {
@@ -264,12 +270,14 @@ export function looksFree(text) {
 /**
  * Drives a checkout (in a frame of the product page, or the checkout page itself) until
  * Epic confirms, refuses, or time runs out. Without a human at hand (`interactive` false)
- * a captcha ends the attempt at once.
+ * a captcha ends the attempt at once. Once a captcha has shown, the order is never sent again:
+ * the button stays active behind it, and a second order may undo the one just validated.
  */
 async function checkout(page, deps, isOwnedNow = async () => false) {
     const { cfg, log, askHuman, interactive, humanDone = () => {} } = deps;
     let deadline = Date.now() + cfg.orderTimeout;
     let asked = false;
+    let challenged = false; // the captcha is on screen right now
     let ordered = 0;
     let lastError = '';
     let actionable = false;
@@ -287,8 +295,14 @@ async function checkout(page, deps, isOwnedNow = async () => false) {
             if (await frame.locator('text=/Thanks for your order|Thank you for your order/i').count().catch(() => 0)) return { status: 'claimed' };
             if (await visible(frame.locator('text=/already own|already in your library/i'))) return { status: 'owned' };
             if (await visible(frame.locator('text=unavailable in your region'))) return { status: 'unavailable' };
+            if (await visible(frame.locator('text=/Account id is missing/i'))) return { status: 'failed', detail: 'la session Epic a expiré', login: true };
             const errors = frame.locator('.payment__errors, .payment-alert--error');
-            if (await visible(errors)) lastError = (await errors.first().innerText().catch(() => '')).trim();
+            const error = await visible(errors) ? (await errors.first().innerText().catch(() => '')).replace(/\s+/g, ' ').trim() : '';
+            if (error && error !== lastError) {
+                lastError = error;
+                log('WARNING', `Réponse d’Epic : ${error}`);
+                if (asked) await askHuman(`Epic répond « ${error} ». Réessayez dans la fenêtre.`);
+            }
             if (await onScreen(frame.locator(HUMAN_CHECK), size)) human = true;
             const accept = frame.locator('button:has-text("I Accept"), button:has-text("I Agree")');
             if (!agree && await visible(accept)) agree = accept.first();
@@ -301,16 +315,21 @@ async function checkout(page, deps, isOwnedNow = async () => false) {
 
         if (human) {
             if (!interactive) return { status: 'failed', detail: 'captcha demandé par Epic', blocked: true };
-            if (!asked) {
-                asked = true;
+            if (!challenged) {
+                asked = challenged = true;
                 deadline = Date.now() + cfg.captchaTimeout;
                 await askHuman('Epic demande une vérification (captcha) : faites-la dans la fenêtre.');
             }
+        } else if (challenged) { // just gone: Epic now confirms the order, or shows an error
+            challenged = false;
+            humanDone();
+            if (ordered) deadline = Date.now() + cfg.orderTimeout;
+            log('DEBUG', 'Vérification terminée : en attente de la réponse d’Epic.');
         } else if (agree) {
             humanDone();
             await sleep(cfg.pollInterval); // let the animation end
             await agree.click().catch(() => {});
-        } else if (order && Date.now() - ordered > 20_000) {
+        } else if (order && (!ordered || (!asked && Date.now() - ordered > cfg.resendAfter))) {
             humanDone();
             if (!looksFree(await order.frame.locator('body').innerText().catch(() => ''))) {
                 return { status: 'failed', detail: 'la commande ne semble pas gratuite : rien n’a été validé', refused: true };
@@ -321,8 +340,6 @@ async function checkout(page, deps, isOwnedNow = async () => false) {
             ordered = Date.now();
             deadline = Math.min(deadline, ordered + cfg.orderTimeout);
             log('DEBUG', 'Commande gratuite envoyée.');
-        } else if (asked && !ordered) {
-            humanDone();
         } else if (!actionable && Date.now() > deadline - cfg.orderTimeout + cfg.pageTimeout / 2) {
             break; // nothing to act on: not a checkout
         }
