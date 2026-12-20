@@ -170,6 +170,18 @@ STEAM[5] = dlcNotice(3, 'Jeu de base') + STEAM[1];
 // Steam shows a waiting dialog, then the reason it refused.
 STEAM[6] = STEAM[1].replace(/onclick="[^"]*"/, `onclick="window.clicked = true; document.body.insertAdjacentHTML('beforeend', '<div class=newmodal>Working...</div>'); setTimeout(() => { document.querySelector('.newmodal').outerHTML = '<div class=newmodal><div class=newmodal_header>Error</div><div class=newmodal_content>There was a problem adding this product to your account.</div></div>'; }, 800); return false;"`);
 
+// Permanently free games: "Play Game" starts Steam, the small "Add to Library" adds the game.
+const freeGame = (message) => `<div class="game_area_purchase_game"><h2>Play Jeu Steam</h2><div class="game_purchase_price price">Free To Play</div>
+    <div id="freeGameBtn" class="btn_addtocart"><a class="btn_green_steamui" href="#" onclick="window.wrong = true; return false;"><span>Play Game</span></a></div>
+    <div class="btn_addtocart btn_packageinfo"><span role="button" class="btn_blue_steamui" onclick="AddFreeLicense( 77, &quot;Jeu Steam&quot; );"><span>Add to Library</span></span></div></div>
+    <script>function AddFreeLicense(id) { window.licence = id; document.body.insertAdjacentHTML('beforeend', '<div class=newmodal>${message}</div>'); }</script>`;
+STEAM[11] = freeGame('Jeu Steam has been added to your account.  It is now available in your Steam Library.');
+STEAM[12] = freeGame('This product is already available in your Steam library.');
+STEAM[13] = freeGame('Before you can add this product to your Steam account, you must own the base product.');
+STEAM[14] = STEAM[11].replace('btn_packageinfo"', 'btn_packageinfo" style="display:none"');
+const steamRow = (id, descriptors) => `<a href="https://store.steampowered.com/app/${id}/X/?snr=1" data-ds-appid="${id}" data-ds-descids="[${descriptors}]" class="search_result_row"><span class="title">Jeu ${id}</span></a>`;
+const STEAM_CATALOG = { 0: [steamRow(1, '2'), steamRow(2, ''), steamRow(3, '3')], 100: [steamRow(4, ''), steamRow(5, '')], 200: [steamRow(6, '')] };
+
 describe('store pages', { skip: !executable && 'aucun navigateur Chromium' }, () => {
     let context;
     let page;
@@ -202,6 +214,12 @@ describe('store pages', { skip: !executable && 'aucun navigateur Chromium' }, ()
             if (url.hostname.endsWith('hcaptcha.com')) return html('captcha');
             if (url.hostname === 'store.steampowered.com') {
                 if (url.pathname.startsWith('/login')) return html('<script>setTimeout(() => location.href = "/?l=english&logged=1", 300)</script>');
+                if (url.pathname === '/dynamicstore/userdata/') return route.fulfill({ json: { rgOwnedApps: [2], rgIgnoredApps: [], rgExcludedContentDescriptorIDs: [] } });
+                if (url.pathname === '/search/results/') {
+                    const rows = STEAM_CATALOG[url.searchParams.get('start')];
+                    return rows ? route.fulfill({ json: { total_count: 300, results_html: rows.join('') } }) : route.fulfill({ status: 429, body: '' });
+                }
+                if (url.pathname === '/app/404/') return route.fulfill({ status: 302, headers: { location: 'https://store.steampowered.com/' } });
                 if (url.searchParams.has('logged')) steamLoggedIn = true;
                 const app = /^\/app\/(\d+)/.exec(url.pathname)?.[1];
                 return html(steamPage(app ? STEAM[app] ?? '' : '', steamLoggedIn));
@@ -324,13 +342,15 @@ describe('store pages', { skip: !executable && 'aucun navigateur Chromium' }, ()
     test('Epic captcha: what Epic answers is logged and shown to the user', async () => {
         const messages = [];
         const solve = solveSoon();
-        const quick = { ...solve, cfg: { ...cfg, orderTimeout: 3000 }, log: (level, message) => messages.push(message),
+        const quick = { ...solve, cfg: { ...cfg, orderTimeout: 2500, captchaTimeout: 5000 }, log: (level, message) => messages.push(message),
             askHuman: async (message) => { messages.push(message); if (/captcha\)/.test(message)) await solve.askHuman(); } };
         const result = await epic.claim(page, giveaway('refused'), quick);
         assert.equal(result.status, 'failed');
         assert.match(result.detail, /Failed to challenge captcha/);
         assert.ok(messages.some((m) => /^Réponse d’Epic : Failed to challenge captcha/.test(m)), messages.join(' | '));
         assert.ok(messages.some((m) => /Réessayez dans la fenêtre/.test(m)));
+        assert.ok(messages.some((m) => /cliquez de nouveau sur « Add to library »/.test(m)), 'the window waits for the user');
+        assert.equal(await page.evaluate(() => window.orders), 1, 'the app itself does not order again');
     });
 
     test('Epic giveaway: a checkout without an account is a session problem', async () => {
@@ -381,6 +401,28 @@ describe('store pages', { skip: !executable && 'aucun navigateur Chromium' }, ()
         const refused = await steam.claim(page, item('6'), deps);
         assert.deepEqual(refused, { status: 'failed', detail: 'Steam a refusé : Error There was a problem adding this product to your account.' });
         assert.ok(Date.now() - started < 15_000, `no waiting for the full delay (${Date.now() - started} ms)`);
+    });
+
+    test('Steam: adds permanently free games with "Add to Library", and nothing else', async () => {
+        const item = (id, kind = 'catalog') => ({ store: 'steam', id, kind, title: id, url: `https://store.steampowered.com/app/${id}/` });
+        const quick = { cfg, log: () => {} };
+        assert.deepEqual(await steam.claim(page, item('11'), { ...quick, cfg: { ...cfg, dryRun: true } }), { status: 'skipped' });
+        assert.deepEqual(await page.evaluate(() => [window.licence, window.wrong]), [undefined, undefined]);
+        assert.deepEqual(await steam.claim(page, item('11'), quick), { status: 'claimed' });
+        assert.deepEqual(await page.evaluate(() => [window.licence, window.wrong]), [77, undefined]);
+        assert.deepEqual(await steam.claim(page, item('12'), quick), { status: 'owned' });
+        assert.deepEqual(await steam.claim(page, item('13'), quick), { status: 'unavailable', detail: 'il faut posséder le jeu de base' });
+        for (const id of ['3', '14']) assert.equal((await steam.claim(page, item(id), quick)).status, 'unavailable', 'no visible button');
+        assert.deepEqual(await steam.claim(page, item('404'), quick), { status: 'unavailable', detail: 'pas de page sur le magasin Steam de votre pays' });
+        assert.equal((await steam.claim(page, item('11', 'promo'), quick)).status, 'failed', 'a promotion is only taken with its own button');
+    });
+
+    test('Steam: lists the free catalog page after page, without owned nor adult games', async () => {
+        await page.goto('about:blank');
+        const list = async (limit, priority = () => 0) => (await steam.discoverCatalog(page, { cfg, limit, priority })).items.map((item) => item.id);
+        assert.deepEqual(await list(2), ['1', '4']);
+        assert.deepEqual(await list(5), ['1', '4', '5', '6'], 'stops at the end of the list');
+        assert.deepEqual(await list(3, (id) => ({ 1: null, 4: 1 })[id] ?? (id === '1' ? null : 0)), ['5', '6', '4'], 'done: skipped, to retry: last');
     });
 
     test('Steam: signed out is reported, then signing in', async () => {

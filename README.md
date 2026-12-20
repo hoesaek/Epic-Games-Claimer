@@ -5,8 +5,8 @@ Vous vous connectez une fois ; ensuite tout se fait en arrière-plan, sans fenê
 
 - **Epic Games** : le jeu offert de la semaine, les jeux mystère des fêtes (dès leur sortie)
   et tout le **catalogue gratuit**, quelques jeux par jour ;
-- **Steam** : les jeux payants offerts quelques jours (« Free to keep ») et leurs contenus
-  additionnels quand vous possédez le jeu ;
+- **Steam** : les jeux payants offerts quelques jours (« Free to keep »), leurs contenus
+  additionnels quand vous possédez le jeu, et les **jeux toujours gratuits**, quelques-uns par jour ;
 - une icône près de l'horloge et une notification à chaque jeu ajouté (Windows, Discord,
   téléphone avec ntfy).
 
@@ -96,8 +96,10 @@ navigateur, à l'adresse <http://127.0.0.1:8080>. Changez ce que vous voulez, pu
 | Réglage | Par défaut | Rôle |
 |---|---|---|
 | Jeux offerts Epic Games | activé | Jeu de la semaine et jeux mystère, dès leur sortie. |
-| Catalogue gratuit Epic Games | activé, 10 par jour | Les centaines de jeux gratuits en permanence, petit à petit pour rester discret (1 à 100 par jour). |
+| Catalogue gratuit Epic Games | activé | Les centaines de jeux gratuits en permanence, petit à petit pour rester discret. |
 | Promotions Steam | activé | Jeux « Free to keep ». |
+| Catalogue gratuit Steam | activé | Les jeux toujours gratuits (Warframe, Dota 2…), les plus populaires d'abord. Les jeux à contenu sexuel et ceux que vous masquez sur Steam sont laissés de côté. Il y en a plus de 20 000 : désactivez-le pour garder une bibliothèque courte. |
+| Rythme des catalogues | 10 par jour | Jeux ajoutés par jour pour chaque boutique (1 à 100). |
 | Notifications Windows | activé | Près de l'horloge ; rien pendant un jeu en plein écran. |
 | Discord | vide | Adresse d'un webhook Discord (ci-dessous). |
 | ntfy (téléphone) | vide | Adresse de votre sujet ntfy (ci-dessous). |
@@ -145,7 +147,7 @@ plus rien :
 |---|---|
 | Récupération normale | Navigateur invisible, aucune fenêtre. |
 | Captcha en arrière-plan | Le jeu est mis de côté et la suite continue. |
-| Vous êtes devant le PC | Une notification : un clic ouvre la page de commande du jeu dans votre navigateur habituel, il reste à cliquer sur « Place Order ». |
+| Vous êtes devant le PC | Une notification : un clic ouvre la page de commande du jeu dans votre navigateur habituel, il reste à cliquer sur « Add to library ». |
 | Plusieurs jeux en attente | Un clic ouvre une seule fenêtre : vous faites le captcha, tout est récupéré d'un coup. |
 | Vous êtes absent | Rien ne s'affiche ; Discord et ntfy reçoivent le lien tout de suite, la notification Windows attend votre retour. |
 | Catalogue gratuit | Au premier captcha, pause jusqu'au lendemain. |
@@ -197,7 +199,7 @@ blocage.
 | Pas de notifications Windows | *Paramètres Windows › Système › Notifications* : autorisez « Epic Games Claimer ». L'Assistant de concentration les masque pendant les jeux. |
 | Le lien ouvre la page de connexion d'Epic | Normal : votre navigateur doit être connecté à Epic pour valider la commande. Connectez-vous, ou cliquez sur votre compte : Epic revient tout seul à la commande. |
 | Epic : « Account id is missing » | Le navigateur n'est pas connecté à Epic. Repassez par la notification ou *Ajouter en 1 clic*. |
-| Presque rien sur Steam | Normal : peu de jeux payants y sont offerts. Les jeux toujours gratuits (Warframe, Path of Exile 2…) n'ont pas de bouton d'ajout au compte : ils s'ajoutent quand vous y jouez. |
+| Presque rien sur Steam | Connectez-vous à Steam (menu de l'icône). Peu de jeux payants y sont offerts ; les jeux toujours gratuits arrivent petit à petit avec *Catalogue gratuit Steam*. |
 | Steam : « il faut posséder le jeu » | Normal : Steam ne donne un contenu additionnel qu'aux possesseurs du jeu. |
 | Un jeu reste dans « Problèmes » | Lisez le journal (tableau de bord › *Journal d'activité*, ou `data\claimer.log`). Après 4 échecs, l'application abandonne ce jeu. |
 

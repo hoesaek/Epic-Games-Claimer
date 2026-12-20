@@ -130,10 +130,13 @@
         <div class="row"><label for="s-epicGiveaways">Jeux offerts Epic Games<small>Le jeu de la semaine et les jeux mystère des fêtes, dès leur sortie.</small></label>
           <span class="switch"><input type="checkbox" id="s-epicGiveaways"><span></span></span></div>
         <div class="row"><label for="s-epicCatalog">Catalogue gratuit Epic Games<small>Les centaines de jeux gratuits en permanence, quelques-uns par jour pour rester discret.</small></label>
-          <input type="number" id="s-catalogPerDay" min="1" max="100" aria-label="Jeux du catalogue par jour" title="Jeux par jour">
           <span class="switch"><input type="checkbox" id="s-epicCatalog"><span></span></span></div>
         <div class="row"><label for="s-steam">Promotions Steam<small>Les jeux payants offerts quelques jours (« Free to keep »).</small></label>
           <span class="switch"><input type="checkbox" id="s-steam"><span></span></span></div>
+        <div class="row"><label for="s-steamCatalog">Catalogue gratuit Steam<small>Les jeux toujours gratuits (Warframe, Dota 2…), les plus populaires d’abord, sans les jeux pour adultes.</small></label>
+          <span class="switch"><input type="checkbox" id="s-steamCatalog"><span></span></span></div>
+        <div class="row"><label for="s-catalogPerDay">Rythme des catalogues<small>Jeux ajoutés par jour, pour chaque boutique.</small></label>
+          <input type="number" id="s-catalogPerDay" min="1" max="100"></div>
         <div class="row"><label for="s-windowsNotifications">Notifications Windows<small>Près de l’horloge. Rien pendant un jeu en plein écran (Assistant de concentration).</small></label>
           <span class="switch"><input type="checkbox" id="s-windowsNotifications"><span></span></span></div>
         <div class="row"><label for="s-discordWebhook">Discord<small>Adresse d’un webhook (Salon › Modifier › Intégrations › Webhooks).</small></label>
@@ -256,10 +259,9 @@ function render(s) {
   $('n-claimed').textContent = s.counts.claimed;
   $('n-catalog').textContent = s.counts.catalog;
   $('n-owned').textContent = s.counts.owned;
-  const c = s.catalog || {};
-  $('catalog-line').textContent = c.pausedUntil && new Date(c.pausedUntil) > new Date()
-    ? `Catalogue en pause jusqu’au ${when(c.pausedUntil)}.`
-    : c.complete ? 'Catalogue gratuit : tout est déjà dans votre bibliothèque.' : c.lastPass ? `Catalogue : dernier passage ${when(c.lastPass)}.` : '';
+  $('catalog-line').textContent = s.catalogs.map((c) => (c.pausedUntil && new Date(c.pausedUntil) > new Date()
+    ? `Catalogue ${c.label} en pause jusqu’au ${when(c.pausedUntil)}.`
+    : c.complete ? `Catalogue ${c.label} : tout est déjà dans votre bibliothèque.` : c.lastPass ? `Catalogue ${c.label} : dernier passage ${when(c.lastPass)}.` : '')).filter(Boolean).join(' ');
 
   const recent = $('recent');
   recent.replaceChildren(...(s.recent.length ? s.recent.map((item) => el('a', { className: 'game', href: safeUrl(item.url), target: '_blank', rel: 'noopener', title: item.title },
@@ -293,7 +295,7 @@ $('quit').onclick = async () => {
   $('line').textContent = 'Application arrêtée.';
 };
 
-const FIELDS = ['epicGiveaways', 'epicCatalog', 'catalogPerDay', 'steam', 'windowsNotifications', 'discordWebhook', 'ntfyUrl', 'autostart', 'country'];
+const FIELDS = ['epicGiveaways', 'epicCatalog', 'catalogPerDay', 'steam', 'steamCatalog', 'windowsNotifications', 'discordWebhook', 'ntfyUrl', 'autostart', 'country'];
 async function loadSettings() {
   const s = await (await fetch('/api/settings')).json();
   for (const key of FIELDS) {

@@ -15,11 +15,11 @@ async function setup(settingsChanges = {}) {
     const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'egc-engine-'));
     const store = await openStore(dir);
     const settings = await openSettings(dir);
-    await settings.update({ epicCatalog: false, ...settingsChanges });
+    await settings.update({ epicCatalog: false, steamCatalog: false, ...settingsChanges });
     const calls = { opened: [], claims: [], remote: [], logins: [] };
     const state = {
         epic: { user: 'Testeur', offers: [], catalog: [], results: {}, owned: new Set(), nextStart: null },
-        steam: { user: null, offers: [], results: {}, owned: new Set() },
+        steam: { user: null, offers: [], catalog: [], results: {}, owned: new Set() },
     };
     const later = [];
     const logs = [];
@@ -44,13 +44,14 @@ async function setup(settingsChanges = {}) {
         },
         isOwned: async (page, item) => state[name].owned.has(item.id),
         userLink: (item) => `https://checkout.${name}/${item.id}`,
-        ...(name === 'epic' ? {
-            discoverCatalog: async (page, { limit, priority }) => ({
-                items: state.epic.catalog.filter((id) => priority(id) !== null).slice(0, limit)
-                    .map((id) => ({ store: 'epic', id, title: id, kind: 'catalog', url: `https://epic/${id}` })),
-                seen: state.epic.catalog.length,
-            }),
-        } : {}),
+        discoverCatalog: async (page, { limit, priority }) => {
+            if (state[name].catalogDown) throw new Error(`catalogue ${label} illisible`);
+            return {
+                items: state[name].catalog.filter((id) => priority(id) !== null).slice(0, limit)
+                    .map((id) => ({ store: name, id, title: id, kind: 'catalog', url: `https://${name}/${id}` })),
+                seen: state[name].catalog.length,
+            };
+        },
     });
     const engine = createEngine({
         cfg: { dashboardUrl: 'http://127.0.0.1:8080', claimPause: [0, 0] },
@@ -249,6 +250,48 @@ test('a session that ends during a pass is renewed once; it is never the game\'s
     assert.equal(other.store.get('epic', 'g1').attempts ?? 0, 0);
     assert.equal(other.engine.status.needsLogin.epic, true);
     assert.deepEqual(other.calls.remote.map((e) => e.title), ['Connexion Epic Games requise']);
+});
+
+test('steam catalog: its own pace, in the background only, and no sign-in asked just for it', async () => {
+    const { calls, state, check, run, store, engine } = await setup({ epicCatalog: true, steamCatalog: true, catalogPerDay: 2 });
+    state.epic.catalog = ['e1', 'e2', 'e3'];
+    state.steam.catalog = ['s1', 's2', 's3'];
+    await check();
+    assert.deepEqual(calls.claims, ['e1:invisible', 'e2:invisible'], 'never signed in to Steam: left alone');
+    assert.equal(engine.status.needsLogin.steam, undefined);
+
+    state.steam.user = 'Joueur';
+    await store.setAccount('steam', 'Joueur');
+    await run('resolve');
+    assert.equal(calls.claims.length, 2, 'the window is for what needs a human');
+    await check();
+    assert.deepEqual(calls.claims.slice(2), ['s1:invisible', 's2:invisible'], 'the games added from Epic do not count');
+    assert.deepEqual([store.catalog('epic').count, store.catalog('steam').count], [2, 2]);
+    await store.setCatalog('steam', { lastPass: '2000-01-01T00:00:00Z' });
+    await check();
+    assert.equal(calls.claims.length, 4, 'daily pace reached');
+});
+
+test('a store in trouble does not keep the other one from being claimed', async () => {
+    const { calls, state, check, engine, logs } = await setup({ epicCatalog: true });
+    state.epic.catalogDown = true;
+    state.steam.user = 'Joueur';
+    state.steam.offers = ['promo'];
+    await check();
+    assert.deepEqual(calls.claims, ['promo:invisible']);
+    assert.equal(engine.status.lastError, 'Epic Games : catalogue Epic Games illisible');
+    assert.ok(logs.includes('Récupération interrompue : Epic Games : catalogue Epic Games illisible'));
+});
+
+test('steam promotions turned off: what was already found is left alone', async () => {
+    const { calls, state, check, settings } = await setup();
+    state.steam.user = 'Joueur';
+    state.steam.offers = ['promo'];
+    state.steam.results.promo = { status: 'failed', detail: 'refus' };
+    await check();
+    await settings.update({ steam: false });
+    await check();
+    assert.equal(calls.claims.length, 1);
 });
 
 test('catalog: only games added count toward the daily pace', async () => {

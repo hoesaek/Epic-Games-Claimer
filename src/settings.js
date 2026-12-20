@@ -5,8 +5,9 @@ import path from 'node:path';
 export const DEFAULTS = Object.freeze({
     epicGiveaways: true, // weekly and mystery games
     epicCatalog: true, // the permanently free catalog, a little at a time
-    catalogPerDay: 10,
     steam: true, // free-to-keep Steam promotions
+    steamCatalog: true, // permanently free Steam games, a little at a time
+    catalogPerDay: 10, // for each store
     windowsNotifications: true,
     discordWebhook: '',
     ntfyUrl: '',
@@ -18,6 +19,7 @@ const RULES = {
     epicGiveaways: 'boolean',
     epicCatalog: 'boolean',
     steam: 'boolean',
+    steamCatalog: 'boolean',
     windowsNotifications: 'boolean',
     autostart: 'boolean',
     catalogPerDay: (v) => Number.isInteger(v) && v >= 1 && v <= 100,

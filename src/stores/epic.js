@@ -278,6 +278,7 @@ async function checkout(page, deps, isOwnedNow = async () => false) {
     let deadline = Date.now() + cfg.orderTimeout;
     let asked = false;
     let challenged = false; // the captcha is on screen right now
+    let solved = 0; // when it went away, until the user is told to order again
     let ordered = 0;
     let lastError = '';
     let actionable = false;
@@ -317,13 +318,14 @@ async function checkout(page, deps, isOwnedNow = async () => false) {
             if (!interactive) return { status: 'failed', detail: 'captcha demandé par Epic', blocked: true };
             if (!challenged) {
                 asked = challenged = true;
+                solved = 0;
                 deadline = Date.now() + cfg.captchaTimeout;
                 await askHuman('Epic demande une vérification (captcha) : faites-la dans la fenêtre.');
             }
         } else if (challenged) { // just gone: Epic now confirms the order, or shows an error
             challenged = false;
+            solved = Date.now();
             humanDone();
-            if (ordered) deadline = Date.now() + cfg.orderTimeout;
             log('DEBUG', 'Vérification terminée : en attente de la réponse d’Epic.');
         } else if (agree) {
             humanDone();
@@ -340,6 +342,9 @@ async function checkout(page, deps, isOwnedNow = async () => false) {
             ordered = Date.now();
             deadline = Math.min(deadline, ordered + cfg.orderTimeout);
             log('DEBUG', 'Commande gratuite envoyée.');
+        } else if (order && solved && Date.now() - solved > cfg.resendAfter) {
+            solved = 0; // the window stays open, the user decides
+            await askHuman('Epic n’a pas encore confirmé : si rien ne bouge, cliquez de nouveau sur « Add to library » dans la fenêtre.');
         } else if (!actionable && Date.now() > deadline - cfg.orderTimeout + cfg.pageTimeout / 2) {
             break; // nothing to act on: not a checkout
         }

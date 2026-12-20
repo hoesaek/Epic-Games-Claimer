@@ -8,7 +8,7 @@ import { loadEnvFile } from '../src/config.js';
 import { openSettings, validate } from '../src/settings.js';
 import { openStore } from '../src/store.js';
 import { checkoutLink, looksFree, parseFeed, userLink } from '../src/stores/epic.js';
-import { parseSearch } from '../src/stores/steam.js';
+import { parseCatalog, parseSearch } from '../src/stores/steam.js';
 
 const tempDir = () => fs.mkdtemp(path.join(os.tmpdir(), 'egc-test-'));
 const now = new Date('2026-12-10T18:00:00Z');
@@ -54,6 +54,18 @@ test('steam search: keeps only -100% offers', () => {
     const offers = parseSearch({ results_html: row(204450, 'Call of Juarez: Gunslinger', 100) + row(1, 'Remise &amp; co', 60) });
     assert.deepEqual(offers.map((o) => [o.id, o.title, o.url, o.kind]), [['204450', 'Call of Juarez: Gunslinger', 'https://store.steampowered.com/app/204450/', 'promo']]);
     assert.equal(offers[0].cover, 'https://cdn/steam/apps/204450/header.jpg');
+});
+
+test('steam catalog: free games not owned, without adult content nor what the user hides', () => {
+    const row = (id, descriptors = '') => `<a href="https://store.steampowered.com/app/${id}/X/?snr=1" data-ds-appid="${id}" ${descriptors && `data-ds-descids="[${descriptors}]" `}class="search_result_row">`
+        + `<div class="search_capsule"><img src="https://cdn/steam/apps/${id}/0a1b2c/capsule_231x87.jpg?t=1"></div><span class="title">Jeu ${id}</span></a>`;
+    const pack = '<a href="https://store.steampowered.com/bundle/9/" data-ds-bundleid="9" data-ds-appid="10,11" class="search_result_row"><span class="title">Lot</span></a>';
+    const json = { results_html: row(1) + row(2) + row(3) + pack + row(4, '2,5') + row(5, '1,3,5') + row(6, '4') + row(7, '2') };
+    assert.deepEqual(parseCatalog(json, { owned: [2], ignored: ['3'] }).map((o) => o.id), ['1', '4', '7']);
+    assert.deepEqual(parseCatalog(json, { excluded: [2] }).map((o) => o.id), ['1', '2', '3']);
+    const [offer] = parseCatalog(json);
+    assert.deepEqual([offer.store, offer.kind, offer.title, offer.url], ['steam', 'catalog', 'Jeu 1', 'https://store.steampowered.com/app/1/']);
+    assert.equal(offer.cover, 'https://cdn/steam/apps/1/0a1b2c/capsule_231x87.jpg', 'the large picture is not under the same hash');
 });
 
 test('settings: validated, saved, defaults kept', async () => {

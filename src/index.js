@@ -74,7 +74,7 @@ function statusView() {
             catalog: claimed.filter((item) => item.kind === 'catalog').length,
             owned: all.filter((item) => item.status === 'owned').length,
         },
-        catalog: store.catalog('epic'),
+        catalogs: Object.values(stores).filter((st) => settings.get()[`${st.name}Catalog`]).map((st) => ({ label: st.label, ...store.catalog(st.name) })),
         nextRelease: engine.status.nextRelease,
         lastCheck: engine.status.lastCheck,
         lastError: engine.status.lastError,
@@ -126,7 +126,7 @@ const routes = {
         const before = settings.get();
         const after = await settings.update(body ?? {});
         if (before.autostart !== after.autostart) await applyAutostart();
-        if (before.steam !== after.steam || before.epicCatalog !== after.epicCatalog || before.epicGiveaways !== after.epicGiveaways) engine.check('settings');
+        if (before.steam !== after.steam || before.epicCatalog !== after.epicCatalog || before.steamCatalog !== after.steamCatalog || before.epicGiveaways !== after.epicGiveaways) engine.check('settings');
         return { settings: after, message: 'Paramètres enregistrés.' };
     },
     'POST /api/claim': () => {

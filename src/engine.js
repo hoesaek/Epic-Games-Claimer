@@ -5,8 +5,8 @@
 // - Claims run in an invisible browser. A captcha there never waits: the game is put aside
 //   ("needs-you") and the user is told once, when they are at the computer, with a link that
 //   opens the checkout in their own browser, or a window that claims everything at once.
-// - The free Epic catalog is claimed a few games at a time, and pauses for the day at the
-//   first captcha.
+// - The free catalogs (Epic, Steam) are claimed a few games at a time, and pause for the day
+//   at the first captcha.
 import { FINAL } from './store.js';
 
 /** An error as one readable line: no call log, no terminal colours. */
@@ -44,14 +44,17 @@ export function createEngine({
 
     const enabled = () => {
         const s = settings.get();
-        return Object.values(stores).filter((st) => (st.name === 'epic' ? s.epicGiveaways || s.epicCatalog : s[st.name]));
+        return Object.values(stores).filter((st) => offersOn(st.name) || s[`${st.name}Catalog`]);
     };
+    /** The setting for limited-time offers, per store. */
+    const offersOn = (name) => settings.get()[name === 'epic' ? 'epicGiveaways' : name];
     const byName = (name) => stores[name];
     const live = (item) => !item.ends || new Date(item.ends) > now();
     const age = (item) => now() - new Date(item.updated ?? 0);
 
     /** Offers (not catalog) worth an attempt in this pass. */
     function claimable(name, interactive) {
+        if (!offersOn(name)) return [];
         return store.list((item) => item.store === name && item.kind !== 'catalog' && live(item) && (
             (item.status === 'pending')
             || (item.status === 'needs-you' && (interactive || age(item) > RETRY_BLOCKED_AFTER))
@@ -59,22 +62,26 @@ export function createEngine({
         )).sort((a, b) => String(a.ends ?? '9').localeCompare(String(b.ends ?? '9')) || String(a.seen).localeCompare(String(b.seen)));
     }
     const needsYou = () => store.list((item) => item.status === 'needs-you' && item.kind !== 'catalog' && live(item));
-    const waiting = () => store.list((item) => item.kind === 'catalog' && item.status === 'waiting');
+    const waiting = (name) => store.list((item) => item.kind === 'catalog' && item.status === 'waiting' && (!name || item.store === name));
 
-    function catalogBudget() {
-        const s = settings.get();
-        const catalog = store.catalog('epic');
+    function catalogBudget(name) {
+        const catalog = store.catalog(name);
         const used = catalog.day === dayKey(now()) ? catalog.count ?? 0 : 0;
-        return s.catalogPerDay - used;
+        return settings.get().catalogPerDay - used;
     }
-    function catalogDue() {
-        const s = settings.get();
-        const catalog = store.catalog('epic');
-        if (!s.epicCatalog || !stores.epic?.discoverCatalog) return false;
+    function catalogDue(name) {
+        const catalog = store.catalog(name);
+        if (!settings.get()[`${name}Catalog`] || !stores[name]?.discoverCatalog) return false;
+        // Epic is the main store. Nobody is asked to sign in to another one just for its catalog.
+        if (name !== 'epic' && !store.account(name)) return false;
         if (catalog.pausedUntil && new Date(catalog.pausedUntil) > now()) return false;
         if (catalog.lastPass && now() - new Date(catalog.lastPass) < (catalog.complete ? 24 * HOUR : CATALOG_EVERY)) return false;
-        return catalogBudget() > 0;
+        return catalogBudget(name) > 0;
     }
+    /** Whether a pass works on a store's catalog. Only Epic's needs a human at times, hence a window. */
+    const catalogWork = (name, interactive) => (interactive
+        ? waiting(name).length > 0 || (name === 'epic' && catalogDue(name))
+        : catalogDue(name));
 
     // ---- notifications ----------------------------------------------------------------
 
@@ -278,16 +285,16 @@ export function createEngine({
             }
             await handle(st, item, result, deps);
             if (catalog && result.status === 'claimed') { // the daily pace counts games added
-                const catalogState = store.catalog('epic');
+                const catalogState = store.catalog(st.name);
                 const today = dayKey(now());
-                await store.setCatalog('epic', { day: today, count: (catalogState.day === today ? catalogState.count ?? 0 : 0) + 1 });
+                await store.setCatalog(st.name, { day: today, count: (catalogState.day === today ? catalogState.count ?? 0 : 0) + 1 });
             }
             if (result.blocked && !deps.interactive) {
                 if (catalog) {
                     const tomorrow = new Date(now());
                     tomorrow.setHours(24, 0, 0, 0);
-                    await store.setCatalog('epic', { pausedUntil: tomorrow.toISOString() });
-                    log('INFO', 'Catalogue gratuit en pause jusqu’à demain (vérification demandée).');
+                    await store.setCatalog(st.name, { pausedUntil: tomorrow.toISOString() });
+                    log('INFO', `Catalogue gratuit ${st.label} en pause jusqu’à demain (vérification demandée).`);
                 }
                 return true;
             }
@@ -302,18 +309,18 @@ export function createEngine({
 
     async function catalogPass(st, page, deps) {
         const interactive = deps.interactive;
-        const limit = interactive ? Math.max(10, waiting().length) : Math.min(CATALOG_BATCH, catalogBudget());
+        const limit = interactive ? Math.max(10, waiting(st.name).length) : Math.min(CATALOG_BATCH, catalogBudget(st.name));
         if (limit <= 0) return;
-        const items = interactive ? waiting().slice(0, limit) : [];
+        const items = interactive ? waiting(st.name).slice(0, limit) : [];
         if (items.length < limit) {
-            status.running.current = 'catalogue gratuit';
+            status.running.current = `catalogue gratuit ${st.label}`;
             onChange();
-            const found = await st.discoverCatalog(page, { cfg, limit: limit - items.length, priority: (id) => store.priority('epic', id) });
+            const found = await st.discoverCatalog(page, { cfg, limit: limit - items.length, priority: (id) => store.priority(st.name, id) });
             for (const item of found.items) if (!items.some((other) => other.id === item.id)) items.push(item);
         }
-        await store.setCatalog('epic', { lastPass: now().toISOString(), complete: items.length === 0 });
+        await store.setCatalog(st.name, { lastPass: now().toISOString(), complete: items.length === 0 });
         if (!items.length) {
-            log('INFO', 'Catalogue gratuit : tout est déjà dans votre bibliothèque.');
+            log('INFO', `Catalogue gratuit ${st.label} : tout est déjà dans votre bibliothèque.`);
             return;
         }
         const saved = [];
@@ -328,7 +335,7 @@ export function createEngine({
         }
         return enabled().filter((st) => {
             const work = claimable(st.name, mode !== 'background').length > 0
-                || (st.name === 'epic' && (mode === 'background' ? catalogDue() : waiting().length > 0 || catalogDue()));
+                || catalogWork(st.name, mode !== 'background');
             if (mode === 'background') return work;
             return work || status.needsLogin[st.name] || !store.account(st.name) && st.name === 'epic';
         }).map((st) => ({ st }));
@@ -346,6 +353,13 @@ export function createEngine({
         const page = context.pages()[0] ?? await context.newPage();
         const deps = { cfg, log, interactive, askHuman, humanDone };
         let signedIn = false;
+        let failure = null;
+        async function work(st) {
+            if (!await ensureLogin(st, page, deps)) return;
+            signedIn = true;
+            const stop = await claimAll(st, claimable(st.name, interactive), page, deps);
+            if (!stop && catalogWork(st.name, interactive)) await catalogPass(st, page, deps);
+        }
         try {
             for (const { st } of jobs) {
                 if (mode === 'verify') {
@@ -359,14 +373,15 @@ export function createEngine({
                     signedIn = true;
                     continue;
                 }
-                if (!await ensureLogin(st, page, deps)) continue;
-                signedIn = true;
-                const stop = await claimAll(st, claimable(st.name, interactive), page, deps);
-                if (!stop && st.name === 'epic' && (interactive ? waiting().length || catalogDue() : catalogDue())) {
-                    await catalogPass(st, page, deps);
+                try {
+                    await work(st);
+                } catch (error) { // one store in trouble never keeps the others from being claimed
+                    if (isWindowClosed(error)) throw error;
+                    failure = `${st.label} : ${reason(error)}`;
+                    log('ERROR', `Récupération interrompue : ${failure}`);
                 }
             }
-            status.lastError = null;
+            status.lastError = failure;
         } catch (error) {
             if (!isWindowClosed(error)) throw error;
             log('WARNING', 'Fenêtre fermée : récupération interrompue.');
@@ -423,7 +438,7 @@ export function createEngine({
             const s = settings.get();
             let next = null;
             for (const st of enabled()) {
-                if (st.name === 'epic' && !s.epicGiveaways) continue;
+                if (!offersOn(st.name)) continue;
                 try {
                     const { offers, nextStart } = await st.discover(s);
                     for (const offer of offers) {

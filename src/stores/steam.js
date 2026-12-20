@@ -1,11 +1,16 @@
-// Steam: paid games made free to keep for a limited time ("-100%", "Add to Account").
-// Only the free-licence button is ever clicked, so nothing can be bought by mistake.
+// Steam: paid games made free to keep for a limited time ("-100%", "Add to Account"), and the
+// permanently free games ("Add to Library"), a few at a time.
+// Only the free-licence buttons are ever clicked, so nothing can be bought by mistake.
 import { goto, sleep, visible, WindowClosed } from '../browser.js';
 
 export const name = 'steam';
 export const label = 'Steam';
 const STORE = 'https://store.steampowered.com';
 const SEARCH_URL = `${STORE}/search/results/?query&start=0&count=50&maxprice=free&specials=1&infinite=1&l=english`;
+const CATALOG_PAGE = 100;
+const catalogUrl = (start) => `/search/results/?query&start=${start}&count=${CATALOG_PAGE}&maxprice=free&category1=998&infinite=1&l=english`;
+// Steam's content descriptors for sexual content: never added on the user's behalf.
+const ADULT = [3, 4];
 
 export const cookies = [
     { name: 'birthtime', value: '536457601', domain: 'store.steampowered.com', path: '/' },
@@ -16,24 +21,35 @@ export const cookies = [
 
 const decode = (text) => text.replace(/&amp;/g, '&').replace(/&quot;/g, '"').replace(/&#0?39;/g, "'").replace(/&lt;/g, '<').replace(/&gt;/g, '>').trim();
 
-/** Games and add-ons at -100% in Steam's search results. */
-export function parseSearch(json) {
+/** The games in Steam's search results (packs of several games are left out). */
+function searchRows(json, kind) {
     const html = json?.results_html ?? '';
-    const offers = [];
-    for (const [, href, appId, inner] of html.matchAll(/<a href="([^"]+)"[^>]*?data-ds-appid="(\d+)"[^>]*>([\s\S]*?)<\/a>/g)) {
+    const rows = [];
+    for (const [, href, attributes, appId, more, inner] of html.matchAll(/<a href="([^"]+)"([^>]*?)data-ds-appid="(\d+)"([^>]*)>([\s\S]*?)<\/a>/g)) {
         const discount = /data-discount="(\d+)"/.exec(inner)?.[1] ?? /discount_pct">\s*-(\d+)%/.exec(inner)?.[1];
-        if (discount !== '100') continue;
-        offers.push({
+        const descriptors = /data-ds-descids="\[([\d,]*)\]"/.exec(attributes + more)?.[1] ?? '';
+        rows.push({ discount, descriptors: descriptors.split(',').filter(Boolean).map(Number), offer: {
             store: name,
             id: appId,
-            kind: 'promo',
+            kind,
             title: decode(/<span class="title">([^<]*)<\/span>/.exec(inner)?.[1] ?? `App ${appId}`),
             url: `${STORE}/app/${appId}/`,
-            cover: /<img src="([^"?]+)/.exec(inner)?.[1]?.replace('capsule_sm_120', 'header').replace('capsule_231x87', 'header') ?? null,
+            // Recent games keep each picture under its own hash: there, only the small one is known.
+            cover: /<img src="([^"?]+)/.exec(inner)?.[1]?.replace(/(\/apps\/\d+\/)capsule_(?:sm_120|231x87)/, '$1header') ?? null,
             detailUrl: href.split('?')[0],
-        });
+        } });
     }
-    return offers;
+    return rows;
+}
+
+/** Games and add-ons at -100% in Steam's search results. */
+export const parseSearch = (json) => searchRows(json, 'promo').filter((row) => row.discount === '100').map((row) => row.offer);
+
+/** Permanently free games in Steam's search results, without adult content nor what the user hides. */
+export function parseCatalog(json, { owned = [], ignored = [], excluded = [] } = {}) {
+    const skip = new Set([...owned, ...ignored].map(String));
+    const unwanted = new Set([...ADULT, ...excluded]);
+    return searchRows(json, 'catalog').filter((row) => !skip.has(row.offer.id) && !row.descriptors.some((id) => unwanted.has(id))).map((row) => row.offer);
 }
 
 export async function discover(settings, { fetchImpl = fetch } = {}) {
@@ -43,6 +59,33 @@ export async function discover(settings, { fetchImpl = fetch } = {}) {
     });
     if (!response.ok) throw new Error(`promotions Steam inaccessibles (HTTP ${response.status})`);
     return { offers: parseSearch(await response.json()), nextStart: null };
+}
+
+/** Permanently free games not owned yet, most popular first. Reads Steam's search from the signed-in page. */
+export async function discoverCatalog(page, { cfg, limit, priority }) {
+    if (!page.url().startsWith(`${STORE}/`)) await goto(page, `${STORE}/?l=english`);
+    const getJson = (url) => page.evaluate(async (address) => {
+        const response = await fetch(address);
+        if (!response.ok) throw new Error(`catalogue Steam inaccessible (HTTP ${response.status})`);
+        return response.json();
+    }, url);
+    const user = await getJson('/dynamicstore/userdata/');
+    const mine = { owned: user.rgOwnedApps ?? [], ignored: Object.keys(user.rgIgnoredApps ?? {}), excluded: user.rgExcludedContentDescriptorIDs ?? [] };
+    const found = new Map();
+    const retries = new Map();
+    let start = 0;
+    for (let index = 0; index < cfg.catalogMaxPages && found.size < limit; index++) {
+        if (index > 0) await sleep(cfg.pollInterval);
+        const json = await getJson(catalogUrl(start));
+        if (index === 0 && !json?.results_html) throw new Error('catalogue Steam illisible (réponse vide)');
+        for (const item of parseCatalog(json, mine)) {
+            const rank = priority(item.id);
+            if (rank !== null) (rank === 0 ? found : retries).set(item.id, item);
+        }
+        start += CATALOG_PAGE;
+        if (start >= (json.total_count ?? 0)) break;
+    }
+    return { items: [...found.values(), ...retries.values()].slice(0, limit), seen: start };
 }
 
 async function readUser(page) {
@@ -80,8 +123,10 @@ export async function waitForLogin(page, deps) {
     throw new Error('délai de connexion à Steam dépassé');
 }
 
+/** False when Steam has no page for this app in the user's country (it shows its home page instead). */
 async function openApp(page, item, cfg) {
     await goto(page, `${item.url}?l=english`);
+    if (!page.url().includes('/app/')) return false;
     if (page.url().includes('/agecheck')) { // when the cookies were not enough
         await page.locator('#ageYear').selectOption('1987').catch(() => {});
         await page.locator('#view_product_page_btn, a:has-text("View Page")').first().click().catch(() => {});
@@ -90,6 +135,7 @@ async function openApp(page, item, cfg) {
     await page.locator('.page_content_ctn, #game_area_purchase').first().waitFor({ state: 'attached', timeout: cfg.pageTimeout });
     const title = await page.locator('#appHubAppName, .apphub_AppName').first().innerText({ timeout: 2000 }).catch(() => '');
     if (title.trim()) item.title = title.trim();
+    return true;
 }
 
 const ownedOnPage = (page) => visible(page.locator('.game_area_already_owned'));
@@ -109,10 +155,26 @@ async function baseGame(page) {
 }
 
 const SUCCESS = /has been added to your account|now in your Steam library|added to your account/i;
+const ALREADY = /already available in your Steam library/i;
+const NEEDS_BASE = /must own the base product/i;
 const WAITING = /working|please wait|loading/i;
 
+/** The free licence form that "free to keep" offers use; paid ones add to the cart. */
+async function promoButton(page) {
+    const section = page.locator('.game_area_purchase_game:has(form[action*="freelicense/addfreelicense"])').first();
+    if (!await section.count()) return { status: 'failed', detail: 'pas de bouton « Add to Account » (offre terminée ?)' };
+    if (!/-100%|free to keep|\bfree\b/i.test(await section.innerText())) return { status: 'failed', detail: 'l’offre ne semble pas gratuite : rien n’a été validé' };
+    return { button: section.locator('a.btn_green_steamui:has-text("Add to Account"), a:has-text("Add to Account")').first() };
+}
+
+/** "Add to Library", next to "Play Game" on permanently free games. It only ever asks for a free licence. */
+async function libraryButton(page) {
+    const button = page.locator('.game_area_purchase_game [onclick*="AddFreeLicense("]:visible').first();
+    return await button.count() ? { button } : { status: 'unavailable', detail: 'Steam ne propose pas de l’ajouter à la bibliothèque' };
+}
+
 export async function claim(page, item, { cfg, log }) {
-    await openApp(page, item, cfg);
+    if (!await openApp(page, item, cfg)) return { status: 'unavailable', detail: 'pas de page sur le magasin Steam de votre pays' };
     if (!await readUser(page)) return { status: 'failed', detail: 'non connecté à Steam', login: true };
     if (await ownedOnPage(page)) return { status: 'owned' };
     // Steam only adds an add-on to accounts that own its game: no point clicking otherwise.
@@ -122,13 +184,9 @@ export async function claim(page, item, { cfg, log }) {
         if (!await ownedOnPage(page)) return { status: 'unavailable', detail: `contenu additionnel : il faut posséder le jeu « ${base.title} »` };
         await openApp(page, item, cfg);
     }
-    // The free licence form is what "free to keep" offers use; paid ones add to the cart.
-    const section = page.locator('.game_area_purchase_game:has(form[action*="freelicense/addfreelicense"])').first();
-    if (!await section.count()) return { status: 'failed', detail: 'pas de bouton « Add to Account » (offre terminée ?)' };
-    const text = await section.innerText();
-    if (!/-100%|free to keep|\bfree\b/i.test(text)) return { status: 'failed', detail: 'l’offre ne semble pas gratuite : rien n’a été validé' };
+    const { button, ...refused } = await (item.kind === 'catalog' ? libraryButton(page) : promoButton(page));
+    if (!button) return refused;
     if (cfg.dryRun) return { status: 'skipped' };
-    const button = section.locator('a.btn_green_steamui:has-text("Add to Account"), a:has-text("Add to Account")').first();
     await button.click({ delay: 20 });
     log('DEBUG', 'Licence gratuite Steam demandée.');
     const deadline = Date.now() + cfg.orderTimeout;
@@ -140,6 +198,8 @@ export async function claim(page, item, { cfg, log }) {
         if (await visible(page.locator(`text=${SUCCESS}`))) return { status: 'claimed' };
         if (await ownedOnPage(page)) return { status: 'claimed' };
         const message = await visible(dialog) ? (await dialog.innerText().catch(() => '')).replace(/\s+/g, ' ').trim() : '';
+        if (ALREADY.test(message)) return { status: 'owned' };
+        if (NEEDS_BASE.test(message)) return { status: 'unavailable', detail: 'il faut posséder le jeu de base' };
         if (!message || SUCCESS.test(message) || WAITING.test(message)) refusal = null;
         else if (refusal?.message !== message) refusal = { message, since: Date.now() };
         else if (Date.now() - refusal.since >= 2000) return { status: 'failed', detail: `Steam a refusé : ${message.slice(0, 160)}` };
