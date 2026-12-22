@@ -40,7 +40,6 @@
   .stat span { color: var(--muted); font-size: 12px; text-transform: uppercase; letter-spacing: .04em; }
   .todo { display: flex; gap: 12px; align-items: center; padding: 10px 0; border-top: 1px solid var(--line); }
   .todo:first-of-type { border-top: 0; }
-  @media (max-width: 520px) { .todo { flex-wrap: wrap; } .todo .t { min-width: 60%; } .todo .t b { white-space: normal; } }
   .todo img, .game img { background: var(--panel-2); object-fit: cover; }
   .todo img { width: 46px; height: 60px; border-radius: 8px; flex: none; }
   .todo .t { flex: 1; min-width: 0; }
@@ -49,6 +48,7 @@
   .small { padding: 6px 11px; font-size: 13px; }
   .buttons { display: flex; gap: 8px; flex: none; flex-wrap: wrap; justify-content: flex-end; }
   .todo details { flex: 1; min-width: 0; }
+  @media (max-width: 520px) { .todo { flex-wrap: wrap; } .todo .t { flex-basis: 60%; } .todo .t b { white-space: normal; } }
   .filters { display: flex; gap: 10px; flex-wrap: wrap; margin: 12px 0 6px; }
   .list { max-height: 460px; overflow: auto; padding-right: 6px; }
   .bad { color: var(--warn); }

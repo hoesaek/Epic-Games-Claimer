@@ -75,9 +75,10 @@ export function createEngine({
     const waiting = (name) => store.list((item) => item.kind === 'catalog' && item.status === 'waiting' && (!name || item.store === name));
 
     const proposed = (name) => store.list((item) => item.kind === 'catalog' && item.status === 'proposed' && (!name || item.store === name));
-    /** Catalog games to claim before looking for others: the ones the user asked for. */
-    const wanted = (name) => store.list((item) => item.kind === 'catalog' && item.store === name
-        && ((item.status === 'pending' && item.wanted) || (item.status === 'proposed' && !settings.get().catalogAsk)));
+    /** Catalog games the user asked for, one by one: claimed at once, whatever the daily pace. */
+    const chosen = (name) => store.list((item) => item.kind === 'catalog' && item.store === name && item.status === 'pending' && item.wanted);
+    /** Catalog games to claim before looking for others: these, and what was left to choose if the user no longer wants to. */
+    const wanted = (name) => [...chosen(name), ...(settings.get().catalogAsk ? [] : proposed(name))];
     /** Named giveaways that have not started yet. */
     const upcoming = () => store.list((item) => item.status === 'pending' && !started(item) && live(item))
         .sort((a, b) => a.starts.localeCompare(b.starts));
@@ -93,8 +94,9 @@ export function createEngine({
         // Epic is the main store. Nobody is asked to sign in to another one just for its catalog.
         if (name !== 'epic' && !store.account(name)) return false;
         if (catalog.pausedUntil && new Date(catalog.pausedUntil) > now()) return false;
+        if (chosen(name).length) return true;
         if (catalog.lastPass && now() - new Date(catalog.lastPass) < (catalog.complete ? 24 * HOUR : CATALOG_EVERY)) return false;
-        if (settings.get().catalogAsk && proposed(name).length >= PROPOSALS && !wanted(name).length) return false;
+        if (settings.get().catalogAsk && proposed(name).length >= PROPOSALS) return false;
         return catalogBudget(name) > 0;
     }
     /** Whether a pass works on a store's catalog. Only Epic's needs a human at times, hence a window. */
@@ -341,6 +343,10 @@ export function createEngine({
 
     async function catalogPass(st, page, deps) {
         const interactive = deps.interactive;
+        if (!interactive && chosen(st.name).length) { // only what the user asked for, nothing else with it
+            await claimAll(st, chosen(st.name).slice(0, CATALOG_BATCH), page, deps, { catalog: true });
+            return;
+        }
         const ask = settings.get().catalogAsk;
         const limit = interactive ? Math.max(10, waiting(st.name).length) : Math.min(CATALOG_BATCH, catalogBudget(st.name));
         if (limit <= 0) return;
@@ -532,7 +538,6 @@ export function createEngine({
             throw new Error(`${byName(item.store).label} : activez d’abord ${item.kind === 'catalog' ? 'le catalogue gratuit' : 'les jeux offerts'} dans les paramètres.`);
         }
         await store.reset(item.store, item.id);
-        if (item.kind === 'catalog') await store.setCatalog(item.store, { lastPass: null, complete: false });
         log('INFO', `${item.title} sera ajouté dès que possible.`);
         checkSoon();
         onChange();

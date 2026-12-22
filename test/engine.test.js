@@ -462,6 +462,31 @@ test('ask me first: catalog games are proposed, only the chosen ones are added',
     await assert.rejects(engine.want('steam:b'), /activez d’abord/);
 });
 
+test('a game the user asks for is added at once and alone, even when the daily pace is used up', async () => {
+    const { engine, store, calls, check } = await steamCatalog(['a', 'b', 'c', 'd'], { catalogPerDay: 2 });
+    await check();
+    assert.deepEqual(calls.claims, ['a:invisible', 'b:invisible']);
+    assert.equal(engine.remove('steam:a'), true);
+    await engine.done;
+
+    await engine.want('steam:a');
+    await check();
+    assert.deepEqual(calls.claims, ['a:invisible', 'b:invisible', 'a:invisible']);
+    await check();
+    assert.equal(calls.claims.length, 3, 'the others keep to the pace');
+
+    // Pace left, nothing due yet: one click still brings that one game only.
+    const other = await steamCatalog(['a'], { catalogPerDay: 10 });
+    await other.check();
+    other.state.steam.catalog = ['a', 'e', 'f'];
+    other.engine.remove('steam:a');
+    await other.engine.done;
+    await other.engine.want('steam:a');
+    await other.check();
+    assert.deepEqual(other.calls.claims, ['a:invisible', 'a:invisible']);
+    assert.equal(store.get('steam', 'a').status, 'claimed');
+});
+
 test('errors are told in one readable line', () => {
     const error = new Error('locator.click: Timeout 60000ms exceeded.\nCall log:\n\x1b[2m  - waiting for locator\x1b[22m');
     assert.equal(reason(error), 'locator.click: Timeout 60000ms exceeded.');
