@@ -8,7 +8,7 @@ import { loadEnvFile } from '../src/config.js';
 import { openSettings, validate } from '../src/settings.js';
 import { openStore } from '../src/store.js';
 import { checkoutLink, looksFree, parseFeed, userLink } from '../src/stores/epic.js';
-import { parseCatalog, parseSearch } from '../src/stores/steam.js';
+import { findLicence, parseCatalog, parseSearch } from '../src/stores/steam.js';
 
 const tempDir = () => fs.mkdtemp(path.join(os.tmpdir(), 'egc-test-'));
 const now = new Date('2026-12-10T18:00:00Z');
@@ -33,6 +33,29 @@ test('epic feed: free giveaways now, next start, never a mere discount', () => {
     const link = new URL(userLink(offers[0])); // sign-in first: the bare checkout fails in a browser that is not signed in
     assert.equal(link.origin + link.pathname, 'https://www.epicgames.com/id/login');
     assert.equal(link.searchParams.get('redirectUrl'), checkoutLink(offers[0]));
+});
+
+test('epic feed: the next giveaways are announced by name, mystery games are not', () => {
+    const element = (title, slug, more = {}) => ({ title, id: `id-${slug}`, namespace: 'ns', productSlug: slug, price: { totalPrice: { discountPrice: 1999 } }, ...more });
+    const next = { promotionalOffers: [], upcomingPromotionalOffers: [promo('2026-12-17T16:00:00Z', '2026-12-24T16:00:00Z')] };
+    const { offers, upcoming, nextStart } = parseFeed({ data: { Catalog: { searchStore: { elements: [
+        element('Bientôt', 'bientot-1a2b3c', { promotions: next }),
+        element('Mystery Game 7 - Holiday Sale 2026', '[]', { promotions: next }),
+        element('Bientôt en remise', 'remise-1a2b3c', { promotions: { upcomingPromotionalOffers: [promo('2026-12-17T16:00:00Z', '2026-12-24T16:00:00Z', 50)] } }),
+    ] } } } }, now);
+    assert.deepEqual(offers, []);
+    assert.deepEqual(upcoming.map((o) => [o.id, o.title, o.starts, o.ends]), [['bientot-1a2b3c', 'Bientôt', '2026-12-17T16:00:00.000Z', '2026-12-24T16:00:00.000Z']]);
+    assert.equal(nextStart.toISOString(), '2026-12-17T16:00:00.000Z');
+});
+
+test('steam licences: the exact game or none', () => {
+    const licences = [{ id: 1, name: 'World of Tanks Blitz' }, { id: 2, name: 'Marvel Rivals™' }, { id: 3, name: 'Double' }, { id: 4, name: 'double' }];
+    assert.equal(findLicence(licences, { title: 'Marvel Rivals' }).id, 2);
+    assert.equal(findLicence(licences, { title: 'World of Tanks' }), null, 'a longer name is another game');
+    assert.equal(findLicence(licences, { title: 'Double' }), null, 'two candidates');
+    assert.equal(findLicence(licences, { title: 'Double', licence: 4 }).id, 4);
+    assert.equal(findLicence(licences, { title: 'Marvel Rivals', licence: 99 }), null, 'the noted licence is gone: no guess');
+    assert.equal(findLicence([{ id: 5, name: '™' }], { title: '' }), null);
 });
 
 test('epic checkout safeguard: the total must be zero, a struck-through price is ignored', () => {

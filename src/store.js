@@ -3,8 +3,12 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
 
+/** In the user's library. */
+export const LIBRARY = new Set(['claimed', 'owned']);
+/** The user does not want it: never claimed nor mentioned again, until they change their mind. */
+export const DECLINED = new Set(['refused', 'removed']);
 /** Statuses after which there is nothing more to do for an item. */
-export const FINAL = new Set(['claimed', 'owned', 'unavailable']);
+export const FINAL = new Set([...LIBRARY, ...DECLINED, 'unavailable']);
 const RETRY_LIMIT = 4;
 
 function migrate(old) {
@@ -89,10 +93,23 @@ export async function openStore(dataDir) {
             state.items[k] = {
                 ...current, ...item, status: status === 'failed' && attempts >= RETRY_LIMIT ? 'given-up' : status,
                 attempts, detail: detail ?? null, updated: new Date().toISOString(),
-                ...(FINAL.has(status) && !current.done ? { done: new Date().toISOString() } : {}),
+                ...(FINAL.has(status) && !DECLINED.has(status) && !current.done ? { done: new Date().toISOString() } : {}),
             };
             await save();
             return state.items[k];
+        },
+        /** The user wants it (after all): claimed again as if it had just been found. */
+        async reset(store, id) {
+            const k = key(store, id);
+            const { done, detail, removal, remoteNotified, ...item } = state.items[k];
+            state.items[k] = { ...item, status: 'pending', wanted: true, attempts: 0, updated: new Date().toISOString() };
+            await save();
+            return state.items[k];
+        },
+        /** Why a removal could not be done (null: nothing to say). The item itself does not change. */
+        async noteRemoval(store, id, message) {
+            state.items[key(store, id)].removal = message;
+            await save();
         },
         /** Items of the current accounts, newest first. */
         list(filter = () => true) {
@@ -103,7 +120,7 @@ export async function openStore(dataDir) {
         priority(store, id) {
             const item = state.items[key(store, id)];
             if (!mine(item)) return 0;
-            if (FINAL.has(item.status) || item.status === 'given-up') return null;
+            if (FINAL.has(item.status) || ['given-up', 'proposed'].includes(item.status)) return null;
             return item.status === 'pending' && !item.attempts ? 0 : 1;
         },
         catalog: (store) => state.catalog[store] ?? {},

@@ -170,7 +170,8 @@ async function promoButton(page) {
 /** "Add to Library", next to "Play Game" on permanently free games. It only ever asks for a free licence. */
 async function libraryButton(page) {
     const button = page.locator('.game_area_purchase_game [onclick*="AddFreeLicense("]:visible').first();
-    return await button.count() ? { button } : { status: 'unavailable', detail: 'Steam ne propose pas de l’ajouter à la bibliothèque' };
+    if (!await button.count()) return { status: 'unavailable', detail: 'Steam ne propose pas de l’ajouter à la bibliothèque' };
+    return { button, licence: Number(/AddFreeLicense\(\s*(\d+)/.exec(await button.getAttribute('onclick') ?? '')?.[1]) || undefined };
 }
 
 export async function claim(page, item, { cfg, log }) {
@@ -184,9 +185,10 @@ export async function claim(page, item, { cfg, log }) {
         if (!await ownedOnPage(page)) return { status: 'unavailable', detail: `contenu additionnel : il faut posséder le jeu « ${base.title} »` };
         await openApp(page, item, cfg);
     }
-    const { button, ...refused } = await (item.kind === 'catalog' ? libraryButton(page) : promoButton(page));
+    const { button, licence, ...refused } = await (item.kind === 'catalog' ? libraryButton(page) : promoButton(page));
     if (!button) return refused;
     if (cfg.dryRun) return { status: 'skipped' };
+    if (licence) item.licence = licence; // what a removal will need
     await button.click({ delay: 20 });
     log('DEBUG', 'Licence gratuite Steam demandée.');
     const deadline = Date.now() + cfg.orderTimeout;
@@ -207,4 +209,54 @@ export async function claim(page, item, { cfg, log }) {
     return await isOwned(page, item, { cfg }).catch(() => false)
         ? { status: 'claimed' }
         : { status: 'failed', detail: 'pas de confirmation de Steam' };
+}
+
+const LICENCES = `${STORE}/account/licenses/?l=english`;
+const plain = (text) => text.replace(/[™®©]/g, '').normalize('NFKD').toLowerCase().replace(/[^\p{L}\p{N}]/gu, '');
+
+/**
+ * The licence of a game among those Steam lets the user remove: the one noted when the game was
+ * added, else the only one with exactly the same name. Null in any doubt ("World of Tanks" is
+ * not "World of Tanks Blitz"): removing the wrong game would be worse than removing none.
+ */
+export function findLicence(licences, item) {
+    if (item.licence) return licences.find((licence) => licence.id === item.licence) ?? null;
+    const same = licences.filter((licence) => plain(licence.name) === plain(item.title ?? ''));
+    return same.length === 1 && plain(item.title) ? same[0] : null;
+}
+
+/** The licences with a "Remove" link (free games only), or null when signed out. */
+async function removableLicences(page) {
+    await goto(page, LICENCES);
+    if (page.isClosed()) throw new WindowClosed();
+    if (!await readUser(page) || !page.url().includes('/account/licenses')) return null;
+    return page.locator('a[href*="RemoveFreeLicense("]').evaluateAll((links) => links.flatMap((link) => {
+        const [, id, name] = /RemoveFreeLicense\(\s*(\d+)\s*,\s*'([^']*)'/.exec(decodeURIComponent(link.getAttribute('href'))) ?? [];
+        if (!id) return [];
+        return [{ id: Number(id), name: new TextDecoder().decode(Uint8Array.from(atob(name), (c) => c.charCodeAt(0))) }];
+    }));
+}
+
+/** Steam's licences page only offers it for the permanently free games. */
+export const removable = (item) => item.kind === 'catalog';
+/** Where the user can do it by hand when the app cannot: the game's page on Steam Support. */
+export const removalHelp = (item) => `https://help.steampowered.com/fr/wizard/HelpWithGame/?appid=${item.id}`;
+
+/** Removes a free game from the account, as the "Remove" link of Steam's licences page does. */
+export async function remove(page, item, { cfg, log }) {
+    const licences = await removableLicences(page);
+    if (!licences) return { status: 'failed', detail: 'non connecté à Steam', login: true };
+    const licence = findLicence(licences, item);
+    if (!licence) return { status: 'failed', detail: 'Steam ne propose pas de retirer ce jeu, ou sous un autre nom : rien n’a été retiré' };
+    if (cfg.dryRun) return { status: 'skipped' };
+    log('DEBUG', `Retrait de la licence Steam ${licence.id} (${licence.name}).`);
+    const answer = await page.evaluate(async (packageid) => {
+        const response = await fetch('/account/removelicense', { method: 'POST', body: new URLSearchParams({ sessionid: window.g_sessionID, packageid }) });
+        return response.ok ? (await response.json().catch(() => null))?.success ?? null : `HTTP ${response.status}`;
+    }, licence.id).catch((error) => error.message.split('\n')[0]);
+    // The page has the last word, whatever the answer was.
+    const left = await removableLicences(page);
+    if (!left || left.some((other) => other.id === licence.id)) return { status: 'failed', detail: `Steam n’a pas confirmé le retrait (réponse : ${answer ?? 'illisible'})` };
+    const still = await isOwned(page, { ...item }, { cfg }).catch(() => false);
+    return { status: 'removed', detail: still ? 'Steam l’affiche encore dans votre bibliothèque : une autre licence le contient' : undefined };
 }

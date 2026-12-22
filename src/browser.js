@@ -116,6 +116,29 @@ export async function goto(page, url) {
     }
 }
 
+const banners = new WeakMap();
+/**
+ * A line at the top of a window, saying what the app is doing: without it people close the
+ * window during the silent moments, before the store has confirmed anything. It never takes a
+ * click, and comes back after each page change.
+ */
+export async function showBanner(page, text) {
+    if (!banners.has(page)) page.on('load', () => paint(page));
+    banners.set(page, text);
+    await paint(page);
+}
+const paint = (page) => page.evaluate((text) => {
+    const id = 'egc-banner';
+    const box = document.getElementById(id) ?? document.createElement('div');
+    box.id = id;
+    box.textContent = text;
+    Object.assign(box.style, {
+        position: 'fixed', left: '0', right: '0', top: '0', zIndex: '2147483647', pointerEvents: 'none', padding: '12px 20px',
+        background: '#ff7a18', color: '#111', font: '600 15px/1.4 "Segoe UI", system-ui, sans-serif', textAlign: 'center', boxShadow: '0 2px 12px rgba(0,0,0,.4)',
+    });
+    if (!box.isConnected) document.documentElement.append(box);
+}, banners.get(page)).catch(() => {}); // between two pages: the next one gets it
+
 /** True when a match is really on screen: hidden challenges are parked outside the page. */
 export async function onScreen(locator, [width, height]) {
     const count = await locator.count().catch(() => 0);

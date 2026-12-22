@@ -7,6 +7,8 @@ Vous vous connectez une fois ; ensuite tout se fait en arrière-plan, sans fenê
   et tout le **catalogue gratuit**, quelques jeux par jour ;
 - **Steam** : les jeux payants offerts quelques jours (« Free to keep »), leurs contenus
   additionnels quand vous possédez le jeu, et les **jeux toujours gratuits**, quelques-uns par jour ;
+- **vous gardez la main** : refusez un jeu avant son ajout, retirez un jeu Steam gratuit de votre
+  compte, ou demandez à choisir chaque jeu du catalogue ;
 - une icône près de l'horloge et une notification à chaque jeu ajouté (Windows, Discord,
   téléphone avec ntfy).
 
@@ -19,6 +21,7 @@ Vous vous connectez une fois ; ensuite tout se fait en arrière-plan, sans fenê
 - [Installation (5 minutes)](#installation-5-minutes)
 - [Configuration](#configuration)
 - [Au quotidien](#au-quotidien)
+- [Refuser ou retirer un jeu](#refuser-ou-retirer-un-jeu)
 - [VPN et captchas](#vpn-et-captchas)
 - [Mettre à jour, désinstaller](#mettre-à-jour-désinstaller)
 - [Dépannage](#dépannage)
@@ -100,6 +103,7 @@ navigateur, à l'adresse <http://127.0.0.1:8080>. Changez ce que vous voulez, pu
 | Promotions Steam | activé | Jeux « Free to keep ». |
 | Catalogue gratuit Steam | activé | Les jeux toujours gratuits (Warframe, Dota 2…), les plus populaires d'abord. Les jeux à contenu sexuel et ceux que vous masquez sur Steam sont laissés de côté. Il y en a plus de 20 000 : désactivez-le pour garder une bibliothèque courte. |
 | Rythme des catalogues | 10 par jour | Jeux ajoutés par jour pour chaque boutique (1 à 100). |
+| Me demander avant d'ajouter | désactivé | Les jeux des catalogues attendent votre accord dans la carte *À choisir*. Les jeux offerts pour une durée limitée restent ajoutés tout seuls. |
 | Notifications Windows | activé | Près de l'horloge ; rien pendant un jeu en plein écran. |
 | Discord | vide | Adresse d'un webhook Discord (ci-dessous). |
 | ntfy (téléphone) | vide | Adresse de votre sujet ntfy (ci-dessous). |
@@ -152,6 +156,25 @@ plus rien :
 | Vous êtes absent | Rien ne s'affiche ; Discord et ntfy reçoivent le lien tout de suite, la notification Windows attend votre retour. |
 | Catalogue gratuit | Au premier captcha, pause jusqu'au lendemain. |
 | Session Epic expirée | Renouvelée toute seule, sans fenêtre. |
+
+## Refuser ou retirer un jeu
+
+Tout se passe dans le tableau de bord.
+
+**Refuser** : le bouton est à côté de chaque jeu en attente, proposé ou bientôt gratuit. Un jeu
+refusé n'est plus jamais proposé ; *Ma bibliothèque* › *Refusés et retirés* permet d'annuler.
+
+**Retirer** un jeu déjà ajouté : ouvrez *Ma bibliothèque*, cherchez le jeu, puis *Retirer*. Une
+confirmation est toujours demandée, un jeu à la fois.
+
+| Jeu | Retrait |
+|---|---|
+| Steam, jeu toujours gratuit | Par l'application, avec la commande *Remove* de votre page « Licences » Steam. *Reprendre* le rajoute ensuite. |
+| Steam, jeu payant offert (promotion) | Steam n'a pas de retrait direct : le bouton ouvre la page d'assistance Steam du jeu. Un jeu retiré ainsi peut ne plus être gratuit ensuite. |
+| Epic Games | Impossible : Epic ne permet pas de retirer un jeu, seulement de le [masquer dans son lanceur](https://www.epicgames.com/help/c-32735058/a11383897). Mieux vaut le refuser avant. |
+
+Si la licence Steam du jeu n'est pas identifiée avec certitude, l'application ne retire rien et
+le dit.
 
 ## VPN et captchas
 

@@ -32,20 +32,25 @@ export const checkoutLink = (item) => (item.namespace && item.offerId
  */
 export const userLink = (item) => `https://www.epicgames.com/id/login?redirectUrl=${encodeURIComponent(checkoutLink(item))}`;
 
-/** Giveaways free right now, and when the next ones start (mystery games included). */
+/** Epic never takes a game back: at most, its launcher hides it. */
+export const removalHelp = () => 'https://www.epicgames.com/help/c-32735058/c-36403860/can-i-remove-a-game-from-my-epic-games-library-a25983709';
+
+/** Giveaways free right now, those announced by name, and when the next ones start (mystery games included). */
 export function parseFeed(feed, now = new Date()) {
     const elements = feed?.data?.Catalog?.searchStore?.elements ?? [];
     const free = (groups) => (groups ?? []).flatMap((group) => group.promotionalOffers ?? [])
         .filter((offer) => offer.discountSetting?.discountPercentage === 0);
     const offers = [];
+    const upcoming = [];
     const starts = [];
     for (const element of elements) {
-        for (const offer of free(element.promotions?.upcomingPromotionalOffers)) {
-            if (new Date(offer.startDate) > now) starts.push(new Date(offer.startDate));
-        }
-        const active = free(element.promotions?.promotionalOffers)
+        const next = free(element.promotions?.upcomingPromotionalOffers).find((offer) => new Date(offer.startDate) > now);
+        if (next) starts.push(new Date(next.startDate));
+        const active = element.price?.totalPrice?.discountPrice === 0 && free(element.promotions?.promotionalOffers)
             .find((offer) => new Date(offer.startDate) <= now && now < new Date(offer.endDate));
-        if (!active || element.price?.totalPrice?.discountPrice !== 0) continue;
+        const period = active || next;
+        // The name and address of a mystery game only mean something once it is out.
+        if (!period || (!active && /^mystery game/i.test(element.title))) continue;
         const slug = element.offerMappings?.find((m) => m.pageType === 'productHome')?.pageSlug
             || element.offerMappings?.[0]?.pageSlug
             || element.catalogNs?.mappings?.[0]?.pageSlug
@@ -53,7 +58,7 @@ export function parseFeed(feed, now = new Date()) {
             || element.urlSlug;
         if (!slug || slug === '[]') continue;
         const image = (type) => element.keyImages?.find((key) => key.type === type)?.url;
-        offers.push({
+        (active ? offers : upcoming).push({
             store: name,
             id: slug.split('/').pop(), // same id as in the catalog
             kind: 'giveaway',
@@ -62,11 +67,12 @@ export function parseFeed(feed, now = new Date()) {
             cover: image('OfferImageTall') || image('Thumbnail') || image('OfferImageWide') || null,
             namespace: element.namespace,
             offerId: element.id,
-            ends: new Date(active.endDate).toISOString(),
+            starts: new Date(period.startDate).toISOString(),
+            ends: new Date(period.endDate).toISOString(),
         });
     }
     starts.sort((a, b) => a - b);
-    return { offers, nextStart: starts[0] ?? null };
+    return { offers, upcoming, nextStart: starts[0] ?? null };
 }
 
 export async function discover(settings, { fetchImpl = fetch } = {}) {
@@ -274,7 +280,7 @@ export function looksFree(text) {
  * the button stays active behind it, and a second order may undo the one just validated.
  */
 async function checkout(page, deps, isOwnedNow = async () => false) {
-    const { cfg, log, askHuman, interactive, humanDone = () => {} } = deps;
+    const { cfg, log, askHuman, interactive, humanDone = () => {}, say = () => {} } = deps;
     let deadline = Date.now() + cfg.orderTimeout;
     let asked = false;
     let challenged = false; // the captcha is on screen right now
@@ -326,6 +332,7 @@ async function checkout(page, deps, isOwnedNow = async () => false) {
             challenged = false;
             solved = Date.now();
             humanDone();
+            await say('Merci ! Epic traite la commande : ne fermez pas encore, une deuxième vérification peut arriver.');
             log('DEBUG', 'Vérification terminée : en attente de la réponse d’Epic.');
         } else if (agree) {
             humanDone();

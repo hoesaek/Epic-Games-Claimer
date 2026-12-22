@@ -1,6 +1,6 @@
 {
   "name": "epic-games-claimer",
-  "version": "2.1.0",
+  "version": "2.2.0",
   "private": true,
   "description": "Récupère tout seul les jeux gratuits Epic Games et Steam, en arrière-plan sous Windows.",
   "type": "module",

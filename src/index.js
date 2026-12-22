@@ -3,7 +3,7 @@
 import fs from 'node:fs';
 import fsp from 'node:fs/promises';
 import path from 'node:path';
-import { browserName, findBrowser, isWindowClosed, openBrowser } from './browser.js';
+import { browserName, findBrowser, isWindowClosed, openBrowser, showBanner } from './browser.js';
 import { APP_NAME, createConfig } from './config.js';
 import * as desktop from './desktop.js';
 import { createEngine } from './engine.js';
@@ -11,7 +11,7 @@ import { createLog } from './log.js';
 import { createNotifier } from './notify.js';
 import { APP_ID, createServer } from './server.js';
 import { openSettings } from './settings.js';
-import { openStore } from './store.js';
+import { DECLINED, LIBRARY, openStore } from './store.js';
 import * as epic from './stores/epic.js';
 import * as steam from './stores/steam.js';
 
@@ -40,7 +40,7 @@ const saveCookies = (cookies) => fsp.writeFile(cookieFile, JSON.stringify(cookie
 
 let server = null;
 const engine = createEngine({
-    cfg, settings, store, log, stores, notifier, isWindowClosed, loadCookies, saveCookies,
+    cfg, settings, store, log, stores, notifier, isWindowClosed, showBanner, loadCookies, saveCookies,
     openBrowser: (options) => {
         if (!executable) throw new Error('aucun navigateur compatible : installez Brave, Chrome ou Edge');
         return openBrowser({ executable, profileDir, timeout: cfg.pageTimeout, extraCookies: [...epic.cookies, ...steam.cookies], ...options });
@@ -53,8 +53,25 @@ const keyOf = (item) => `${item.store}:${item.id}`;
 const brief = (item) => ({
     key: keyOf(item), store: item.store, storeLabel: stores[item.store]?.label ?? item.store, title: item.title,
     url: item.url, cover: item.cover ?? null, status: item.status, kind: item.kind, detail: item.detail ?? null,
-    ends: item.ends ?? null, done: item.done ?? item.updated ?? null, go: `/go/${encodeURIComponent(keyOf(item))}`,
+    starts: item.starts ?? null, ends: item.ends ?? null, done: item.done ?? item.updated ?? null, go: `/go/${encodeURIComponent(keyOf(item))}`,
 });
+
+/** The library as this app knows it, and what the user turned down. */
+const libraryView = () => store.list((item) => LIBRARY.has(item.status) || DECLINED.has(item.status)).map((item) => ({
+    ...brief(item),
+    removable: LIBRARY.has(item.status) && Boolean(stores[item.store]?.removable?.(item)),
+    removing: engine.removing(keyOf(item)),
+    removal: item.removal ?? null, // why the last attempt failed
+    help: stores[item.store]?.removalHelp?.(item) ?? null,
+    over: Boolean(item.ends && new Date(item.ends) <= new Date()),
+}));
+
+/** The games named in a request: { key } or { keys }. */
+function keysOf(body) {
+    const keys = body?.keys ?? [body?.key];
+    if (!Array.isArray(keys) || !keys.length || keys.length > 200 || keys.some((key) => typeof key !== 'string')) throw new Error('Aucun jeu indiqué.');
+    return keys;
+}
 
 function statusView() {
     const a = engine.attention();
@@ -67,6 +84,9 @@ function statusView() {
         needsLogin: a.logins.map((name) => stores[name].label),
         todo: a.items.map(brief),
         queue: a.queue,
+        queued: engine.waiting().map(brief),
+        proposed: engine.proposed().map(brief),
+        upcoming: engine.upcoming().map(brief),
         recent: claimed.slice(0, 30).map(brief),
         problems: all.filter((item) => ['failed', 'given-up'].includes(item.status)).slice(0, 10).map(brief),
         counts: {
@@ -121,12 +141,13 @@ async function shutdown() {
 
 const routes = {
     'GET /api/status': () => statusView(),
+    'GET /api/library': () => ({ items: libraryView() }),
     'GET /api/settings': () => settings.get(),
     'POST /api/settings': async (params, body) => {
         const before = settings.get();
         const after = await settings.update(body ?? {});
         if (before.autostart !== after.autostart) await applyAutostart();
-        if (before.steam !== after.steam || before.epicCatalog !== after.epicCatalog || before.steamCatalog !== after.steamCatalog || before.epicGiveaways !== after.epicGiveaways) engine.check('settings');
+        if (before.steam !== after.steam || before.epicCatalog !== after.epicCatalog || before.steamCatalog !== after.steamCatalog || before.catalogAsk !== after.catalogAsk || before.epicGiveaways !== after.epicGiveaways) engine.check('settings');
         return { settings: after, message: 'Paramètres enregistrés.' };
     },
     'POST /api/claim': () => {
@@ -136,6 +157,23 @@ const routes = {
     'POST /api/resolve': () => {
         const started = engine.start('resolve');
         return { message: started ? 'Une fenêtre va s’ouvrir.' : 'La fenêtre s’ouvrira à la fin de la récupération en cours.' };
+    },
+    'POST /api/refuse': async (params, body) => {
+        const keys = keysOf(body);
+        for (const key of keys) await engine.refuse(key);
+        return { message: keys.length > 1 ? `${keys.length} jeux refusés.` : 'Refusé : il ne sera plus proposé.' };
+    },
+    'POST /api/want': async (params, body) => {
+        const keys = keysOf(body);
+        for (const key of keys) await engine.want(key);
+        return { message: 'Ce sera ajouté au prochain passage.' };
+    },
+    // One game at a time, named by the user, who confirmed it in the dashboard.
+    'POST /api/remove': (params, body) => {
+        const [key, ...others] = keysOf(body);
+        if (others.length) throw new Error('Un seul jeu à la fois.');
+        const started = engine.remove(key);
+        return { message: started ? 'Retrait en cours…' : 'Le retrait se fera à la fin de la récupération en cours.' };
     },
     'POST /api/tray': (params) => {
         engine.reportIdle(Number(params.get('idle')) || 0);

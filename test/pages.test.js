@@ -6,7 +6,7 @@ import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { after, before, describe, test } from 'node:test';
-import { findBrowser, isWindowClosed, openBrowser } from '../src/browser.js';
+import { findBrowser, isWindowClosed, openBrowser, showBanner } from '../src/browser.js';
 import * as epic from '../src/stores/epic.js';
 import * as steam from '../src/stores/steam.js';
 
@@ -188,6 +188,8 @@ describe('store pages', { skip: !executable && 'aucun navigateur Chromium' }, ()
     let epicLoggedIn = true;
     let loginPage = 'auto'; // Epic's sign-in page: comes back by itself, or "Welcome back"
     let steamLoggedIn = true;
+    let steamLicences = [];
+    let removals = [];
     const asked = [];
     const cfg = {
         pollInterval: 50, catalogMaxPages: 10, listTimeout: 1500,
@@ -221,6 +223,18 @@ describe('store pages', { skip: !executable && 'aucun navigateur Chromium' }, ()
                 }
                 if (url.pathname === '/app/404/') return route.fulfill({ status: 302, headers: { location: 'https://store.steampowered.com/' } });
                 if (url.searchParams.has('logged')) steamLoggedIn = true;
+                // Same markup as the real page: only free games have a "Remove" link.
+                if (url.pathname === '/account/licenses/') {
+                    const rows = steamLicences.map(({ id, name }) => `<tr><td>22 Dec, 2026</td><td><div class="free_license_remove_link"><a href="javascript:RemoveFreeLicense( ${id}, '${Buffer.from(name).toString('base64')}' );">Remove</a></div> ${name}</td><td>Complimentary</td></tr>`);
+                    return html(steamPage(`<script>g_sessionID = 'session';</script><table class="account_table">${rows.join('')}<tr><td>1 Dec, 2026</td><td>Jeu acheté</td><td>Steam Store</td></tr></table>`, steamLoggedIn));
+                }
+                if (url.pathname === '/account/removelicense') {
+                    const form = new URLSearchParams(route.request().postData());
+                    removals.push([route.request().method(), form.get('sessionid'), form.get('packageid')]);
+                    if (form.get('packageid') === '901') return route.fulfill({ json: { success: 2 } });
+                    steamLicences = steamLicences.filter((licence) => String(licence.id) !== form.get('packageid'));
+                    return route.fulfill({ json: { success: 1 } });
+                }
                 const app = /^\/app\/(\d+)/.exec(url.pathname)?.[1];
                 return html(steamPage(app ? STEAM[app] ?? '' : '', steamLoggedIn));
             }
@@ -401,6 +415,38 @@ describe('store pages', { skip: !executable && 'aucun navigateur Chromium' }, ()
         const refused = await steam.claim(page, item('6'), deps);
         assert.deepEqual(refused, { status: 'failed', detail: 'Steam a refusé : Error There was a problem adding this product to your account.' });
         assert.ok(Date.now() - started < 15_000, `no waiting for the full delay (${Date.now() - started} ms)`);
+    });
+
+    test('Steam: removes the named free game only, and trusts the licences page rather than the answer', async () => {
+        const item = (title, extra = {}) => ({ store: 'steam', id: '3', kind: 'catalog', title, url: 'https://store.steampowered.com/app/3/', ...extra });
+        const quick = { cfg, log: () => {} };
+        steamLicences = [{ id: 900, name: 'World of Tanks Blitz' }, { id: 741333, name: 'Élan : The First Descendant™' }, { id: 901, name: 'Têtu' }];
+        removals = [];
+        steamLoggedIn = false;
+        assert.equal((await steam.remove(page, item('Têtu'), quick)).login, true);
+        steamLoggedIn = true;
+        assert.deepEqual(await steam.remove(page, item('Élan : The First Descendant'), { ...quick, cfg: { ...cfg, dryRun: true } }), { status: 'skipped' });
+        assert.match((await steam.remove(page, item('World of Tanks'), quick)).detail, /rien n’a été retiré/);
+        assert.match((await steam.remove(page, item('Jeu acheté'), quick)).detail, /rien n’a été retiré/);
+        assert.deepEqual(removals, [], 'nothing sent so far');
+
+        assert.deepEqual(await steam.remove(page, item('Élan : The First Descendant'), quick), { status: 'removed', detail: undefined });
+        assert.deepEqual(removals, [['POST', 'session', '741333']]);
+        assert.deepEqual(steamLicences.map((licence) => licence.id), [900, 901]);
+
+        const refused = await steam.remove(page, item('Autre nom', { licence: 901 }), quick);
+        assert.deepEqual(refused, { status: 'failed', detail: 'Steam n’a pas confirmé le retrait (réponse : 2)' });
+    });
+
+    test('the line at the top of the window survives page changes and never takes a click', async () => {
+        await page.goto('https://store.steampowered.com/app/3/');
+        await showBanner(page, 'Ne fermez pas cette fenêtre');
+        await page.goto('https://store.steampowered.com/app/2/');
+        const banner = page.locator('#egc-banner');
+        await banner.waitFor();
+        await showBanner(page, 'Terminé');
+        assert.deepEqual([await banner.count(), await banner.innerText()], [1, 'Terminé']);
+        assert.notEqual(await page.evaluate(() => document.elementFromPoint(innerWidth / 2, 10)?.id), 'egc-banner');
     });
 
     test('Steam: adds permanently free games with "Add to Library", and nothing else', async () => {

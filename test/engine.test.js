@@ -16,18 +16,23 @@ async function setup(settingsChanges = {}) {
     const store = await openStore(dir);
     const settings = await openSettings(dir);
     await settings.update({ epicCatalog: false, steamCatalog: false, ...settingsChanges });
-    const calls = { opened: [], claims: [], remote: [], logins: [] };
+    const calls = { opened: [], claims: [], remote: [], logins: [], removed: [] };
     const state = {
         epic: { user: 'Testeur', offers: [], catalog: [], results: {}, owned: new Set(), nextStart: null },
         steam: { user: null, offers: [], catalog: [], results: {}, owned: new Set() },
     };
     const later = [];
     const logs = [];
+    const fakeOffer = (name, offer) => {
+        const { id, ...rest } = typeof offer === 'string' ? { id: offer } : offer;
+        return { store: name, id, title: id, kind: name === 'epic' ? 'giveaway' : 'promo', url: `https://${name}/${id}`, ...rest };
+    };
     const fake = (name, label) => ({
         name,
         label,
         discover: async () => (state[name].down ? Promise.reject(new Error(`${label} ne répond pas\ndétail`)) : {
-            offers: state[name].offers.map((id) => ({ store: name, id, title: id, kind: name === 'epic' ? 'giveaway' : 'promo', url: `https://${name}/${id}` })),
+            offers: state[name].offers.map((offer) => fakeOffer(name, offer)),
+            upcoming: (state[name].upcoming ?? []).map((offer) => fakeOffer(name, offer)),
             nextStart: state[name].nextStart,
         }),
         checkLogin: async () => (typeof state[name].user === 'function' ? state[name].user() : state[name].user),
@@ -43,6 +48,13 @@ async function setup(settingsChanges = {}) {
             return (typeof result === 'function' ? result() : result) ?? { status: 'claimed' };
         },
         isOwned: async (page, item) => state[name].owned.has(item.id),
+        ...(name === 'steam' ? {
+            removable: (item) => item.kind === 'catalog',
+            remove: async (page, item) => {
+                calls.removed.push(item.id);
+                return state.steam.removals?.[item.id] ?? { status: 'removed' };
+            },
+        } : {}),
         userLink: (item) => `https://checkout.${name}/${item.id}`,
         discoverCatalog: async (page, { limit, priority }) => {
             if (state[name].catalogDown) throw new Error(`catalogue ${label} illisible`);
@@ -303,6 +315,151 @@ test('catalog: only games added count toward the daily pace', async () => {
     await check();
     assert.deepEqual(calls.claims, ['c1:invisible', 'c2:invisible']);
     assert.equal(store.catalog('epic').count, 1);
+});
+
+const steamCatalog = async (catalog, more = {}) => {
+    const all = await setup({ epicGiveaways: false, steamCatalog: true, ...more });
+    all.state.steam.user = 'Joueur';
+    all.state.steam.catalog = catalog;
+    await all.store.setAccount('steam', 'Joueur');
+    all.again = async () => { await all.store.setCatalog('steam', { lastPass: null, complete: false }); await all.check(); };
+    return all;
+};
+
+test('a removed game never comes back by itself, only when the user asks', async () => {
+    const { engine, store, calls, check, again, logs } = await steamCatalog(['un', 'deux']);
+    await check();
+    assert.deepEqual(calls.claims, ['un:invisible', 'deux:invisible']);
+
+    assert.equal(engine.remove('steam:un'), true);
+    assert.equal(engine.removing('steam:un'), true);
+    await engine.done;
+    assert.deepEqual(calls.removed, ['un'], 'only the game that was named');
+    assert.equal(store.get('steam', 'un').status, 'removed');
+    assert.equal(engine.removing('steam:un'), false);
+    assert.ok(logs.some((line) => line.startsWith('Retiré de votre bibliothèque Steam : un')));
+
+    await again();
+    assert.equal(calls.claims.length, 2, 'the catalog leaves it alone');
+
+    await engine.want('steam:un');
+    await check();
+    assert.equal(calls.claims.at(-1), 'un:invisible');
+    assert.equal(store.get('steam', 'un').status, 'claimed');
+});
+
+test('a removal that fails changes nothing, says why, and is only offered where the store allows it', async () => {
+    const { engine, store, state, calls, check } = await steamCatalog(['un'], { epicGiveaways: true });
+    state.epic.offers = ['offert'];
+    state.steam.offers = ['promo'];
+    state.steam.removals = { un: { status: 'failed', detail: 'Steam n’a pas confirmé' } };
+    await check();
+    engine.remove('steam:un');
+    await engine.done;
+    assert.equal(store.get('steam', 'un').status, 'claimed');
+    assert.equal(store.get('steam', 'un').removal, 'Steam n’a pas confirmé');
+    assert.throws(() => engine.remove('epic:offert'), /Epic Games ne permet pas/);
+    assert.throws(() => engine.remove('steam:promo'), /Steam ne permet pas/);
+    assert.throws(() => engine.remove('steam:inconnu'), /inconnu/);
+    await assert.rejects(engine.refuse('epic:offert'), /déjà dans votre bibliothèque/);
+    assert.deepEqual(calls.removed, ['un']);
+
+    state.steam.removals = { un: { status: 'failed', detail: 'non connecté à Steam', login: true } };
+    engine.remove('steam:un');
+    await engine.done;
+    assert.equal(engine.status.needsLogin.steam, true);
+});
+
+test('choices made while a pass runs: a refused game is skipped, removals wait their turn and none is lost', async () => {
+    const { engine, store, state, calls, check, again, logs } = await steamCatalog(['a', 'b']);
+    await check();
+    state.steam.catalog = ['a', 'b', 'c', 'd', 'e'];
+    state.steam.results = {
+        c: () => {
+            engine.refuse('steam:c'); // too late: this one is being added
+            engine.refuse('steam:d');
+            assert.equal(engine.remove('steam:a'), false);
+            engine.start('verify', { keys: ['steam:e'] });
+            assert.equal(engine.remove('steam:b'), false);
+            assert.equal(engine.removing('steam:b'), true);
+            return { status: 'claimed' };
+        },
+    };
+    await again();
+    while (engine.status.running) await engine.done;
+    assert.deepEqual(calls.claims.slice(2), ['c:invisible', 'e:invisible']);
+    assert.equal(store.get('steam', 'c').status, 'claimed', 'the truth, not the wish');
+    assert.ok(logs.some((line) => line.startsWith('c : le refus est arrivé trop tard')));
+    assert.equal(store.get('steam', 'd').status, 'refused');
+    assert.deepEqual(calls.removed, ['a', 'b']);
+});
+
+test('a refused game is never claimed nor mentioned again; undoing it works while the offer lasts', async () => {
+    const { engine, store, state, calls, check, run, notes } = await setup();
+    engine.reportIdle(3);
+    state.epic.offers = ['bof'];
+    state.epic.results = { bof: BLOCKED };
+    await check();
+    assert.equal(engine.attention().count, 1);
+    assert.equal(engine.takeNote().title, 'bof est gratuit');
+    await engine.refuse('epic:bof');
+    assert.equal(engine.attention().count, 0);
+    assert.deepEqual(notes(), []);
+    await run('resolve');
+    await check();
+    assert.equal(calls.claims.length, 1);
+
+    state.epic.results = {};
+    await engine.want('epic:bof');
+    await check();
+    assert.equal(store.get('epic', 'bof').status, 'claimed');
+
+    await store.upsert({ store: 'epic', id: 'fini', title: 'fini', kind: 'giveaway', url: 'https://epic/fini', ends: '2020-01-01T00:00:00.000Z' });
+    await engine.refuse('epic:fini');
+    await assert.rejects(engine.want('epic:fini'), /terminée/);
+});
+
+test('an announced giveaway waits for its start, and can be refused beforehand', async () => {
+    const day = (n) => new Date(Date.now() + n * 86_400_000).toISOString();
+    const { engine, store, state, calls, check, logs } = await setup();
+    const [oui, non] = ['oui', 'non'].map((id) => ({ id, offerId: `offre-${id}`, starts: day(1), ends: day(8) }));
+    state.epic.upcoming = [oui, non];
+    await check();
+    assert.deepEqual(calls.claims, []);
+    assert.deepEqual(engine.upcoming().map((item) => item.id).sort(), ['non', 'oui']);
+    assert.ok(logs.includes('Bientôt gratuit sur Epic Games : oui'));
+    await engine.refuse('epic:non');
+
+    // Out now, both under a new address.
+    state.epic.upcoming = [];
+    state.epic.offers = [oui, non].map((offer) => ({ ...offer, id: `${offer.id}-2`, starts: day(-1) }));
+    await check();
+    assert.deepEqual(calls.claims, ['oui-2:invisible']);
+    assert.equal(store.get('epic', 'non-2').status, 'refused');
+    assert.deepEqual(engine.upcoming(), []);
+});
+
+test('ask me first: catalog games are proposed, only the chosen ones are added', async () => {
+    const { engine, store, calls, check, again, notes, settings } = await steamCatalog(['a', 'b', 'c'], { catalogAsk: true });
+    await check();
+    assert.deepEqual(calls.claims, []);
+    assert.deepEqual(engine.proposed().map((item) => item.id).sort(), ['a', 'b', 'c']);
+    engine.reportIdle(3);
+    assert.deepEqual(notes().map((n) => n.title), ['3 jeux gratuits à choisir']);
+
+    await engine.want('steam:a');
+    await engine.refuse('steam:b');
+    await check();
+    assert.deepEqual(calls.claims, ['a:invisible']);
+    await again();
+    assert.deepEqual(calls.claims, ['a:invisible'], 'c still waits for an answer');
+
+    await settings.update({ catalogAsk: false });
+    await again();
+    assert.deepEqual(calls.claims, ['a:invisible', 'c:invisible'], 'automatic again, except what was refused');
+    assert.equal(store.get('steam', 'b').status, 'refused');
+    await settings.update({ steamCatalog: false });
+    await assert.rejects(engine.want('steam:b'), /activez d’abord/);
 });
 
 test('errors are told in one readable line', () => {

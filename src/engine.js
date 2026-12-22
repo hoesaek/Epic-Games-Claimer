@@ -6,8 +6,10 @@
 //   ("needs-you") and the user is told once, when they are at the computer, with a link that
 //   opens the checkout in their own browser, or a window that claims everything at once.
 // - The free catalogs (Epic, Steam) are claimed a few games at a time, and pause for the day
-//   at the first captcha.
-import { FINAL } from './store.js';
+//   at the first captcha. With "ask me first" they are proposed instead of claimed.
+// - The user can refuse a game (never claimed, never mentioned again) and take a free Steam game
+//   out of the library; both can be undone, and nothing brings such a game back by itself.
+import { DECLINED, FINAL, LIBRARY } from './store.js';
 
 /** An error as one readable line: no call log, no terminal colours. */
 export const reason = (error) => String(error?.message ?? error).split('\n')[0].replace(/\x1b\[[0-9;]*m/g, '').trim();
@@ -21,13 +23,14 @@ const RETRY_BLOCKED_AFTER = 6 * HOUR;
 const RETRY_FAILED_AFTER = 3 * HOUR;
 const CATALOG_EVERY = 3 * HOUR;
 const CATALOG_BATCH = 5;
+const PROPOSALS = 12; // catalog games offered to the user at a time, when they want to choose
 const VERIFY_AFTER = [1, 3, 10].map((m) => m * MINUTE);
 
 const dayKey = (date) => date.toLocaleDateString('sv-SE');
 const games = (n) => (n > 1 ? `${n} jeux` : '1 jeu');
 
 export function createEngine({
-    cfg, settings, store, log, stores, openBrowser, isWindowClosed, notifier,
+    cfg, settings, store, log, stores, openBrowser, isWindowClosed, notifier, showBanner = async () => {},
     loadCookies = async () => [], saveCookies = async () => {},
     onChange = () => {}, now = () => new Date(), random = Math.random, timers = globalThis,
 }) {
@@ -37,7 +40,9 @@ export function createEngine({
     const deferredClaims = [];
     const catalogClaims = [];
     let lastReminder = 0;
-    let queued = null;
+    const queue = []; // passes asked while another one runs
+    let soonTimer = null;
+    let unseenProposals = 0; // proposed while the user was away
     let checking = false;
     let done = Promise.resolve();
     const handles = [];
@@ -50,12 +55,17 @@ export function createEngine({
     const offersOn = (name) => settings.get()[name === 'epic' ? 'epicGiveaways' : name];
     const byName = (name) => stores[name];
     const live = (item) => !item.ends || new Date(item.ends) > now();
+    const started = (item) => !item.starts || new Date(item.starts) <= now();
+    const find = (key) => {
+        const [name, ...rest] = String(key).split(':');
+        return byName(name) ? store.get(name, rest.join(':')) : null;
+    };
     const age = (item) => now() - new Date(item.updated ?? 0);
 
     /** Offers (not catalog) worth an attempt in this pass. */
     function claimable(name, interactive) {
         if (!offersOn(name)) return [];
-        return store.list((item) => item.store === name && item.kind !== 'catalog' && live(item) && (
+        return store.list((item) => item.store === name && item.kind !== 'catalog' && started(item) && live(item) && (
             (item.status === 'pending')
             || (item.status === 'needs-you' && (interactive || age(item) > RETRY_BLOCKED_AFTER))
             || (item.status === 'failed' && (interactive || age(item) > RETRY_FAILED_AFTER))
@@ -63,6 +73,14 @@ export function createEngine({
     }
     const needsYou = () => store.list((item) => item.status === 'needs-you' && item.kind !== 'catalog' && live(item));
     const waiting = (name) => store.list((item) => item.kind === 'catalog' && item.status === 'waiting' && (!name || item.store === name));
+
+    const proposed = (name) => store.list((item) => item.kind === 'catalog' && item.status === 'proposed' && (!name || item.store === name));
+    /** Catalog games to claim before looking for others: the ones the user asked for. */
+    const wanted = (name) => store.list((item) => item.kind === 'catalog' && item.store === name
+        && ((item.status === 'pending' && item.wanted) || (item.status === 'proposed' && !settings.get().catalogAsk)));
+    /** Named giveaways that have not started yet. */
+    const upcoming = () => store.list((item) => item.status === 'pending' && !started(item) && live(item))
+        .sort((a, b) => a.starts.localeCompare(b.starts));
 
     function catalogBudget(name) {
         const catalog = store.catalog(name);
@@ -76,11 +94,12 @@ export function createEngine({
         if (name !== 'epic' && !store.account(name)) return false;
         if (catalog.pausedUntil && new Date(catalog.pausedUntil) > now()) return false;
         if (catalog.lastPass && now() - new Date(catalog.lastPass) < (catalog.complete ? 24 * HOUR : CATALOG_EVERY)) return false;
+        if (settings.get().catalogAsk && proposed(name).length >= PROPOSALS && !wanted(name).length) return false;
         return catalogBudget(name) > 0;
     }
     /** Whether a pass works on a store's catalog. Only Epic's needs a human at times, hence a window. */
     const catalogWork = (name, interactive) => (interactive
-        ? waiting(name).length > 0 || (name === 'epic' && catalogDue(name))
+        ? waiting(name).length + wanted(name).length > 0 || (name === 'epic' && !settings.get().catalogAsk && catalogDue(name))
         : catalogDue(name));
 
     // ---- notifications ----------------------------------------------------------------
@@ -140,6 +159,12 @@ export function createEngine({
         else deferredClaims.push(...titles);
     }
 
+    function announceProposals() {
+        unseenProposals = 0;
+        const items = proposed();
+        if (items.length) pushNote({ title: `${games(items.length)} gratuit${items.length > 1 ? 's' : ''} à choisir`, text: items.map((item) => item.title).join(', '), url: cfg.dashboardUrl });
+    }
+
     function announceBlocked(item) {
         const st = byName(item.store);
         if (!item.remoteNotified) {
@@ -178,6 +203,7 @@ export function createEngine({
                 const titles = deferredClaims.splice(0);
                 pushNote({ title: `${games(titles.length)} ajouté${titles.length > 1 ? 's' : ''} pendant votre absence`, text: titles.join(', ') });
             }
+            if (unseenProposals) announceProposals();
             if (away >= AWAY_BEFORE_REMINDER) lastReminder = 0;
             remind();
         } else if (!present && presence.present) {
@@ -224,6 +250,10 @@ export function createEngine({
     }
 
     async function handle(st, item, result, deps) {
+        if (DECLINED.has(store.get(st.name, item.id)?.status)) { // refused while it was being claimed
+            if (!LIBRARY.has(result.status)) return;
+            log('WARNING', `${item.title} : le refus est arrivé trop tard, le jeu est déjà dans votre bibliothèque.`);
+        }
         switch (result.status) {
             case 'claimed':
                 await store.record(item, 'claimed');
@@ -261,8 +291,10 @@ export function createEngine({
         for (let index = 0; index < items.length; index++) {
             const item = items[index];
             if (index > 0) await pause();
+            if (DECLINED.has(store.get(st.name, item.id)?.status)) continue; // refused since the pass started
             status.running.current = item.title;
             onChange();
+            await deps.say(`Ajout de ${item.title} : ne fermez pas cette fenêtre, elle se ferme toute seule.`);
             log('INFO', `${st.label} : ${item.title}`);
             let result;
             try {
@@ -309,29 +341,68 @@ export function createEngine({
 
     async function catalogPass(st, page, deps) {
         const interactive = deps.interactive;
+        const ask = settings.get().catalogAsk;
         const limit = interactive ? Math.max(10, waiting(st.name).length) : Math.min(CATALOG_BATCH, catalogBudget(st.name));
         if (limit <= 0) return;
-        const items = interactive ? waiting(st.name).slice(0, limit) : [];
-        if (items.length < limit) {
+        const items = [...(interactive ? waiting(st.name) : []), ...wanted(st.name)].slice(0, limit);
+        const room = ask ? (interactive ? 0 : PROPOSALS - proposed(st.name).length) : limit - items.length;
+        const offered = [];
+        if (room > 0) {
             status.running.current = `catalogue gratuit ${st.label}`;
             onChange();
-            const found = await st.discoverCatalog(page, { cfg, limit: limit - items.length, priority: (id) => store.priority(st.name, id) });
-            for (const item of found.items) if (!items.some((other) => other.id === item.id)) items.push(item);
+            const found = await st.discoverCatalog(page, { cfg, limit: room, priority: (id) => store.priority(st.name, id) });
+            for (const item of found.items) {
+                if (items.some((other) => other.id === item.id)) continue;
+                const saved = await store.upsert(item);
+                if (DECLINED.has(saved.status)) continue; // refused while the list was being read
+                if (!ask || saved.wanted) items.push(saved);
+                else offered.push(await store.record(saved, 'proposed'));
+            }
         }
-        await store.setCatalog(st.name, { lastPass: now().toISOString(), complete: items.length === 0 });
-        if (!items.length) {
-            log('INFO', `Catalogue gratuit ${st.label} : tout est déjà dans votre bibliothèque.`);
-            return;
+        const nothing = !items.length && !offered.length;
+        await store.setCatalog(st.name, { lastPass: now().toISOString(), complete: nothing && room > 0 && !proposed(st.name).length });
+        if (offered.length) {
+            log('INFO', `Catalogue gratuit ${st.label} : ${games(offered.length)} à choisir dans le tableau de bord.`);
+            unseenProposals = offered.length;
+            if (presence.present) announceProposals();
+        } else if (nothing && room > 0) {
+            log('INFO', `Catalogue gratuit ${st.label} : rien de nouveau.`);
         }
-        const saved = [];
-        for (const item of items) saved.push(await store.upsert(item));
-        await claimAll(st, saved, page, deps, { catalog: true });
+        await claimAll(st, items, page, deps, { catalog: true });
+    }
+
+    /** Takes games out of the library, one after the other: only the ones the user named. */
+    async function removeAll(st, items, page, deps) {
+        for (const item of items) {
+            status.running.current = `retrait de ${item.title}`;
+            onChange();
+            let result;
+            try {
+                result = await st.remove(page, item, deps);
+            } catch (error) {
+                if (isWindowClosed(error)) throw error;
+                result = { status: 'failed', detail: reason(error) };
+            }
+            if (result.status === 'removed') {
+                await store.noteRemoval(st.name, item.id, null);
+                await store.record(store.get(st.name, item.id), 'removed', { detail: result.detail });
+                log('SUCCESS', `Retiré de votre bibliothèque ${st.label} : ${item.title}${result.detail ? ` (${result.detail})` : ''}`);
+            } else if (result.status === 'skipped') {
+                log('INFO', `Simulation : ${item.title} aurait été retiré.`);
+            } else {
+                await store.noteRemoval(st.name, item.id, result.detail ?? 'raison inconnue');
+                log('ERROR', `${item.title} n’a pas été retiré : ${result.detail ?? 'raison inconnue'}`);
+                if (result.login) return flagLogin(st);
+            }
+            onChange();
+        }
     }
 
     /** What a pass has to do, per store. */
     function plan(mode, keys) {
-        if (mode === 'verify') {
-            return [...new Set(keys.map((key) => key.split(':')[0]))].filter(byName).map((name) => ({ st: byName(name) }));
+        if (mode === 'verify' || mode === 'remove') {
+            const items = keys.map(find).filter((item) => item && (mode === 'verify' ? !FINAL.has(item.status) : LIBRARY.has(item.status) && byName(item.store).removable?.(item)));
+            return [...new Set(items.map((item) => item.store))].map((name) => ({ st: byName(name), items: items.filter((item) => item.store === name) }));
         }
         return enabled().filter((st) => {
             const work = claimable(st.name, mode !== 'background').length > 0
@@ -345,27 +416,38 @@ export function createEngine({
         const interactive = mode === 'resolve';
         const jobs = plan(mode, keys);
         if (!jobs.length) {
-            if (mode !== 'background') log('INFO', 'Rien à récupérer pour le moment.');
+            if (mode === 'resolve') log('INFO', 'Rien à récupérer pour le moment.');
             return;
         }
-        log('INFO', interactive ? 'Ouverture de la fenêtre de récupération.' : mode === 'verify' ? 'Vérification de la bibliothèque.' : 'Récupération en arrière-plan.');
+        log('INFO', {
+            resolve: 'Ouverture de la fenêtre de récupération.', verify: 'Vérification de la bibliothèque.', remove: 'Retrait de la bibliothèque.',
+        }[mode] ?? 'Récupération en arrière-plan.');
         const context = await openBrowser({ headless: !interactive, cookies: await loadCookies() });
         const page = context.pages()[0] ?? await context.newPage();
-        const deps = { cfg, log, interactive, askHuman, humanDone };
+        // In a window, a line at the top always says what is going on.
+        const say = async (text) => { if (interactive) await showBanner(page, text); };
+        const deps = {
+            cfg, log, interactive, humanDone, say,
+            askHuman: async (message) => { askHuman(message); await say(`${message} Ne fermez pas la fenêtre ensuite.`); },
+        };
         let signedIn = false;
         let failure = null;
         async function work(st) {
+            await say(`Ouverture de votre session ${st.label}, quelques secondes : ne fermez pas cette fenêtre.`);
             if (!await ensureLogin(st, page, deps)) return;
             signedIn = true;
             const stop = await claimAll(st, claimable(st.name, interactive), page, deps);
             if (!stop && catalogWork(st.name, interactive)) await catalogPass(st, page, deps);
         }
         try {
-            for (const { st } of jobs) {
+            for (const { st, items } of jobs) {
+                if (mode === 'remove') {
+                    await removeAll(st, items, page, deps);
+                    signedIn = true;
+                    continue;
+                }
                 if (mode === 'verify') {
-                    for (const key of keys.filter((k) => k.startsWith(`${st.name}:`))) {
-                        const item = store.get(st.name, key.slice(st.name.length + 1));
-                        if (!item || FINAL.has(item.status)) continue;
+                    for (const item of items) {
                         if (await st.isOwned(page, item, deps).catch(() => false)) {
                             await handle(st, item, { status: 'claimed' }, deps);
                         }
@@ -391,15 +473,18 @@ export function createEngine({
         }
     }
 
-    /** Starts a pass unless one is running; window passes asked meanwhile run right after. */
-    function start(mode = 'background', options = {}) {
+    /** Starts a pass unless one is running; what the user asked for meanwhile runs right after. */
+    function start(mode = 'background', { keys = [] } = {}) {
         if (status.running) {
-            if (mode !== 'background' && mode !== status.running.mode) queued = { mode, options };
+            if (mode === 'background' || (mode === 'resolve' && status.running.mode === 'resolve')) return false;
+            const same = queue.find((next) => next.mode === mode);
+            if (same) same.keys = [...new Set([...same.keys, ...keys])];
+            else queue.push({ mode, keys: [...keys] });
             return false;
         }
-        status.running = { mode, current: null, since: now().toISOString() };
+        status.running = { mode, keys, current: null, since: now().toISOString() };
         onChange();
-        done = pass(mode, options)
+        done = pass(mode, { keys })
             .catch((error) => {
                 status.lastError = reason(error);
                 log('ERROR', `Récupération interrompue : ${reason(error)}`);
@@ -410,13 +495,55 @@ export function createEngine({
                 status.attention = null;
                 onChange();
                 remind();
-                if (queued) {
-                    const next = queued;
-                    queued = null;
-                    start(next.mode, next.options);
-                }
+                const next = queue.shift();
+                if (next) start(next.mode, next);
             });
         return true;
+    }
+
+    // ---- the user's choices ----------------------------------------------------------------
+
+    /** A check in a moment, once for several clicks in a row. */
+    function checkSoon() {
+        if (soonTimer) timers.clearTimeout(soonTimer);
+        soonTimer = timers.setTimeout(() => check('choice'), 20_000);
+    }
+    const known = (key) => find(key) ?? (() => { throw new Error('Jeu inconnu.'); })();
+    const removing = (key) => [status.running, ...queue].some((p) => p?.mode === 'remove' && p.keys.includes(key))
+        && LIBRARY.has(find(key)?.status);
+
+    /** Never claim this game, never mention it again. */
+    async function refuse(key) {
+        const item = known(key);
+        if (LIBRARY.has(item.status)) throw new Error('Ce jeu est déjà dans votre bibliothèque.');
+        if (item.status === 'removed') return;
+        await store.record(item, 'refused');
+        for (let i = notes.length - 1; i >= 0; i--) if (notes[i].url === goLink(item)) notes.splice(i, 1);
+        log('INFO', `Refusé : ${item.title}. Il ne sera plus proposé.`);
+        onChange();
+    }
+
+    /** The user wants this game: refused or removed before, proposed, or given up. */
+    async function want(key) {
+        const item = known(key);
+        if (LIBRARY.has(item.status)) throw new Error('Ce jeu est déjà dans votre bibliothèque.');
+        if (!live(item)) throw new Error('L’offre est terminée : ce jeu ne peut plus être récupéré.');
+        if (item.kind === 'catalog' ? !settings.get()[`${item.store}Catalog`] : !offersOn(item.store)) {
+            throw new Error(`${byName(item.store).label} : activez d’abord ${item.kind === 'catalog' ? 'le catalogue gratuit' : 'les jeux offerts'} dans les paramètres.`);
+        }
+        await store.reset(item.store, item.id);
+        if (item.kind === 'catalog') await store.setCatalog(item.store, { lastPass: null, complete: false });
+        log('INFO', `${item.title} sera ajouté dès que possible.`);
+        checkSoon();
+        onChange();
+    }
+
+    /** Takes a free game out of the library, for good: only on the user's explicit request. */
+    function remove(key) {
+        const item = known(key);
+        if (!LIBRARY.has(item.status)) throw new Error('Ce jeu n’est pas dans votre bibliothèque.');
+        if (!byName(item.store).removable?.(item)) throw new Error(`${byName(item.store).label} ne permet pas de retirer ce jeu ici.`);
+        return start('remove', { keys: [key] });
     }
 
     // ---- light checks and timers ---------------------------------------------------------
@@ -440,11 +567,15 @@ export function createEngine({
             for (const st of enabled()) {
                 if (!offersOn(st.name)) continue;
                 try {
-                    const { offers, nextStart } = await st.discover(s);
-                    for (const offer of offers) {
-                        const known = store.get(st.name, offer.id);
+                    const { offers, upcoming: announced = [], nextStart } = await st.discover(s);
+                    for (const offer of [...offers, ...announced]) {
+                        const before = store.get(st.name, offer.id);
+                        // The same offer seen earlier under another address: a refusal still holds.
+                        const twin = !before && offer.offerId && store.list((item) => item.store === st.name && item.kind === offer.kind && item.offerId === offer.offerId)[0];
                         const item = await store.upsert(offer);
-                        if (!known && !FINAL.has(item.status)) log('INFO', `Nouveau jeu gratuit sur ${st.label} : ${offer.title}`);
+                        if (twin && !FINAL.has(twin.status)) await store.record(twin, 'unavailable', { detail: 'adresse remplacée' });
+                        if (twin && DECLINED.has(twin.status)) await store.record(item, twin.status);
+                        else if (!before && !FINAL.has(item.status)) log('INFO', `${started(item) ? 'Nouveau jeu gratuit' : 'Bientôt gratuit'} sur ${st.label} : ${offer.title}`);
                     }
                     if (nextStart && (!next || nextStart < next)) next = nextStart;
                 } catch (error) {
@@ -465,11 +596,8 @@ export function createEngine({
     function opened(key) {
         for (const delay of VERIFY_AFTER) {
             handles.push(timers.setTimeout(() => {
-                const [name, ...rest] = key.split(':');
-                const item = store.get(name, rest.join(':'));
-                if (item && !FINAL.has(item.status) && !start('verify', { keys: [key] })) {
-                    handles.push(timers.setTimeout(() => start('verify', { keys: [key] }), 2 * MINUTE));
-                }
+                const item = find(key);
+                if (item && !FINAL.has(item.status)) start('verify', { keys: [key] }); // after the running pass, if any
             }, delay));
         }
     }
@@ -496,6 +624,7 @@ export function createEngine({
             timers.clearInterval(handle);
         }
         if (releaseTimer) timers.clearTimeout(releaseTimer);
+        if (soonTimer) timers.clearTimeout(soonTimer);
     }
 
     return {
@@ -506,6 +635,13 @@ export function createEngine({
         check,
         start,
         opened,
+        refuse,
+        want,
+        remove,
+        removing,
+        waiting,
+        proposed,
+        upcoming,
         reportIdle,
         attention,
         remind,

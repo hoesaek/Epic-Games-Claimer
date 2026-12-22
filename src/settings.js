@@ -8,6 +8,7 @@ export const DEFAULTS = Object.freeze({
     steam: true, // free-to-keep Steam promotions
     steamCatalog: true, // permanently free Steam games, a little at a time
     catalogPerDay: 10, // for each store
+    catalogAsk: false, // propose the catalog games, claim only the ones the user picks
     windowsNotifications: true,
     discordWebhook: '',
     ntfyUrl: '',
@@ -20,6 +21,7 @@ const RULES = {
     epicCatalog: 'boolean',
     steam: 'boolean',
     steamCatalog: 'boolean',
+    catalogAsk: 'boolean',
     windowsNotifications: 'boolean',
     autostart: 'boolean',
     catalogPerDay: (v) => Number.isInteger(v) && v >= 1 && v <= 100,

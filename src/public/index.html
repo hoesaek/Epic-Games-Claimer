@@ -40,11 +40,19 @@
   .stat span { color: var(--muted); font-size: 12px; text-transform: uppercase; letter-spacing: .04em; }
   .todo { display: flex; gap: 12px; align-items: center; padding: 10px 0; border-top: 1px solid var(--line); }
   .todo:first-of-type { border-top: 0; }
+  @media (max-width: 520px) { .todo { flex-wrap: wrap; } .todo .t { min-width: 60%; } .todo .t b { white-space: normal; } }
   .todo img, .game img { background: var(--panel-2); object-fit: cover; }
   .todo img { width: 46px; height: 60px; border-radius: 8px; flex: none; }
   .todo .t { flex: 1; min-width: 0; }
   .todo .t b { display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .muted { color: var(--muted); font-size: 13px; }
+  .small { padding: 6px 11px; font-size: 13px; }
+  .buttons { display: flex; gap: 8px; flex: none; flex-wrap: wrap; justify-content: flex-end; }
+  .todo details { flex: 1; min-width: 0; }
+  .filters { display: flex; gap: 10px; flex-wrap: wrap; margin: 12px 0 6px; }
+  .list { max-height: 460px; overflow: auto; padding-right: 6px; }
+  .bad { color: var(--warn); }
+  summary h2 { display: inline; }
   .empty { color: var(--muted); font-size: 14px; padding: 6px 0; }
   .games { display: grid; grid-template-columns: repeat(auto-fill, minmax(118px, 1fr)); gap: 12px; }
   .game { text-decoration: none; }
@@ -57,7 +65,7 @@
   .row:first-child { border-top: 0; }
   .row label { flex: 1; }
   .row small { display: block; color: var(--muted); font-size: 12px; }
-  input[type=text], input[type=url], input[type=number] { font: inherit; color: var(--text); background: var(--bg); border: 1px solid var(--line); border-radius: 8px; padding: 8px 10px; width: min(420px, 100%); }
+  input[type=text], input[type=search], input[type=url], input[type=number], select { font: inherit; color: var(--text); background: var(--bg); border: 1px solid var(--line); border-radius: 8px; padding: 8px 10px; width: min(420px, 100%); }
   input[type=number] { width: 80px; }
   .switch { position: relative; width: 44px; height: 24px; flex: none; }
   .switch input { opacity: 0; width: 0; height: 0; }
@@ -113,9 +121,37 @@
     </div>
   </div>
 
+  <section class="card" id="proposed-card" hidden>
+    <h2>À choisir <span class="buttons"><button class="small" id="want-all">Tout ajouter</button><button class="small" id="refuse-all">Tout refuser</button></span></h2>
+    <p class="muted">Jeux gratuits trouvés dans les catalogues. Un jeu Epic ajouté ne peut plus être retiré ensuite.</p>
+    <div id="proposed"></div>
+  </section>
+
+  <section class="card" id="upcoming-card" hidden>
+    <h2>Bientôt gratuits <span class="muted">ajoutés tout seuls à leur sortie</span></h2>
+    <div id="upcoming"></div>
+  </section>
+
   <section class="card">
     <h2>Ajoutés récemment</h2>
     <div class="games" id="recent"></div>
+  </section>
+
+  <section class="card" id="bibliotheque">
+    <details id="library">
+      <summary>Ma bibliothèque : chercher, retirer un jeu, revenir sur un refus</summary>
+      <div class="filters">
+        <input type="search" id="library-search" placeholder="Chercher un jeu" aria-label="Chercher un jeu" autocomplete="off">
+        <select id="library-filter" aria-label="Jeux à afficher">
+          <option value="all">Dans la bibliothèque</option>
+          <option value="removable">Que je peux retirer ici</option>
+          <option value="declined">Refusés et retirés</option>
+        </select>
+      </div>
+      <p class="muted" id="library-count" role="status"></p>
+      <div class="list" id="library-list"></div>
+      <p class="muted">Jeux ajoutés ou reconnus par l’application. Steam permet de retirer ses jeux toujours gratuits ; pour une promotion, il faut passer par son assistance. Epic ne permet jamais de retirer un jeu obtenu gratuitement : seul son lanceur peut le masquer.</p>
+    </details>
   </section>
 
   <section class="card" id="problems-card" hidden>
@@ -135,6 +171,8 @@
           <span class="switch"><input type="checkbox" id="s-steam"><span></span></span></div>
         <div class="row"><label for="s-steamCatalog">Catalogue gratuit Steam<small>Les jeux toujours gratuits (Warframe, Dota 2…), les plus populaires d’abord, sans les jeux pour adultes.</small></label>
           <span class="switch"><input type="checkbox" id="s-steamCatalog"><span></span></span></div>
+        <div class="row"><label for="s-catalogAsk">Me demander avant d’ajouter un jeu des catalogues<small>L’application propose, vous choisissez. Les jeux de la semaine et les promotions restent automatiques.</small></label>
+          <span class="switch"><input type="checkbox" id="s-catalogAsk"><span></span></span></div>
         <div class="row"><label for="s-catalogPerDay">Rythme des catalogues<small>Jeux ajoutés par jour, pour chaque boutique.</small></label>
           <input type="number" id="s-catalogPerDay" min="1" max="100"></div>
         <div class="row"><label for="s-windowsNotifications">Notifications Windows<small>Près de l’horloge. Rien pendant un jeu en plein écran (Assistant de concentration).</small></label>
@@ -212,6 +250,13 @@ function cover(src, alt) {
   return img;
 }
 
+const button = (textContent, onclick, className = 'small') => el('button', { type: 'button', className, textContent, onclick });
+const refuseButton = (item, text = 'Refuser') => button(text, () => act('/api/refuse', { key: item.key }));
+const line = (item, text, ...buttons) => el('div', { className: 'todo' }, cover(item.cover, ''),
+  el('div', { className: 't' }, el('b', { textContent: item.title, title: item.title }), el('span', { className: 'muted', textContent: text })),
+  el('div', { className: 'buttons' }, ...buttons));
+let queueOpen = false;
+
 function render(s) {
   const running = s.running;
   $('line').textContent = running
@@ -246,15 +291,33 @@ function render(s) {
       cover(item.cover, ''),
       el('div', { className: 't' }, el('b', { textContent: item.title }),
         el('span', { className: 'muted', textContent: `${item.storeLabel} demande une vérification${item.ends ? ` · gratuit jusqu’au ${when(item.ends)}` : ''}` })),
-      el('a', { className: 'button primary', href: safeUrl(item.go), target: '_blank', rel: 'noopener', textContent: 'Ajouter en 1 clic' })));
+      el('div', { className: 'buttons' }, refuseButton(item),
+        el('a', { className: 'button primary', href: safeUrl(item.go), target: '_blank', rel: 'noopener', textContent: 'Ajouter en 1 clic' }))));
   }
   if (s.queue) {
     rows.push(el('div', { className: 'todo' },
-      el('div', { className: 't' }, el('b', { textContent: `${s.queue} jeux du catalogue` }), el('span', { className: 'muted', textContent: 'En pause après une vérification demandée par Epic.' })),
+      el('div', { className: 't' }, el('b', { textContent: `${s.queue} ${s.queue > 1 ? 'jeux' : 'jeu'} du catalogue` }), el('span', { className: 'muted', textContent: 'En pause après une vérification demandée par Epic.' })),
       el('button', { textContent: 'Récupérer', onclick: () => act('/api/resolve') })));
+    if (s.queued.length) {
+      const list = el('details', { open: queueOpen }, el('summary', { textContent: 'Voir ces jeux' }), ...s.queued.map((item) => line(item, item.storeLabel, refuseButton(item))));
+      list.ontoggle = () => { queueOpen = list.open; };
+      rows.push(el('div', { className: 'todo' }, list));
+    }
   }
   todo.replaceChildren(...(rows.length ? rows : [el('div', { className: 'empty', textContent: 'Rien à faire : tout se fait tout seul.' })]));
-  $('todo-count').textContent = rows.length ? String(rows.length) : '';
+  const tasks = s.needsLogin.length + s.todo.length + (s.queue ? 1 : 0);
+  $('todo-count').textContent = tasks ? String(tasks) : '';
+
+  $('proposed-card').hidden = !s.proposed.length;
+  $('proposed').replaceChildren(...s.proposed.map((item) => line(item, item.storeLabel, refuseButton(item),
+    el('a', { className: 'button small', href: safeUrl(item.url), target: '_blank', rel: 'noopener', textContent: 'Voir' }),
+    button('Ajouter', () => act('/api/want', { key: item.key }), 'small primary'))));
+  const keys = s.proposed.map((item) => item.key);
+  $('want-all').onclick = () => act('/api/want', { keys });
+  $('refuse-all').onclick = () => { if (confirm(`Refuser ces ${keys.length} jeux ? Ils ne seront plus proposés.`)) act('/api/refuse', { keys }); };
+
+  $('upcoming-card').hidden = !s.upcoming.length;
+  $('upcoming').replaceChildren(...s.upcoming.map((item) => line(item, `${item.storeLabel} · gratuit à partir du ${when(item.starts)}`, refuseButton(item))));
 
   $('n-claimed').textContent = s.counts.claimed;
   $('n-catalog').textContent = s.counts.catalog;
@@ -271,20 +334,60 @@ function render(s) {
   $('problems-card').hidden = !s.problems.length;
   $('problems').replaceChildren(...s.problems.map((item) => el('div', { className: 'todo' },
     el('div', { className: 't' }, el('b', { textContent: item.title }), el('span', { className: 'muted', textContent: `${item.storeLabel} : ${item.detail ?? 'échec'}${item.status === 'given-up' ? ' (abandonné)' : ''}` })),
-    el('a', { className: 'button', href: safeUrl(item.url), target: '_blank', rel: 'noopener', textContent: 'Voir' }))));
+    el('div', { className: 'buttons' }, refuseButton(item, 'Ne plus essayer'), button('Réessayer', () => act('/api/want', { key: item.key })),
+      el('a', { className: 'button small', href: safeUrl(item.url), target: '_blank', rel: 'noopener', textContent: 'Voir' })))));
 
   $('browser').textContent = s.browser ? `Navigateur : ${s.browser}` : 'Aucun navigateur compatible trouvé : installez Brave, Chrome ou Edge.';
   if (s.appPath) $('exe').textContent = s.appPath;
 }
 
+// The library: only loaded while it is open.
+let library = [];
+const plain = (text) => text.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
+function removeGame(item) {
+  if (!confirm(`Retirer « ${item.title} » de votre compte ${item.storeLabel} ?\n\nLe jeu disparaît de votre bibliothèque ${item.storeLabel}, sur tous vos appareils. L’application ne le rajoutera plus, sauf si vous le lui demandez, et tant qu’il reste gratuit.`)) return;
+  act('/api/remove', { key: item.key });
+}
+function libraryLine(item) {
+  if (item.status === 'refused' || item.status === 'removed') {
+    const state = `${item.storeLabel} · ${item.status === 'refused' ? 'refusé' : 'retiré de la bibliothèque'}`;
+    return item.over ? line(item, `${state} · l’offre est terminée`) : line(item, state, button(item.status === 'refused' ? 'Annuler le refus' : 'Reprendre', () => act('/api/want', { key: item.key })));
+  }
+  const row = line(item, `${item.storeLabel} · ${item.status === 'claimed' ? `ajouté ${when(item.done)}` : 'déjà possédé'}`,
+    ...(item.removing ? [el('span', { className: 'muted', textContent: 'Retrait en cours…' })]
+      : item.removable ? [button('Retirer', () => removeGame(item))]
+        : item.help ? [el('a', { className: 'button small', href: safeUrl(item.help), target: '_blank', rel: 'noopener', textContent: item.store === 'epic' ? 'Pourquoi pas de retrait ?' : 'Retirer via l’assistance' })] : []));
+  if (item.removal && !item.removing) row.querySelector('.t').append(el('div', { className: 'muted bad', textContent: `Non retiré : ${item.removal}` }));
+  if (item.removal && !item.removing && item.removable && item.help) row.querySelector('.buttons').append(el('a', { className: 'button small', href: safeUrl(item.help), target: '_blank', rel: 'noopener', textContent: 'Assistance' }));
+  return row;
+}
+function renderLibrary() {
+  const search = plain($('library-search').value.trim());
+  const filter = $('library-filter').value;
+  const declined = (item) => item.status === 'refused' || item.status === 'removed';
+  const shown = library.filter((item) => (filter === 'declined' ? declined(item) : !declined(item) && (filter === 'all' || item.removable)) && plain(item.title).includes(search));
+  $('library-count').textContent = shown.length ? `${shown.length} ${shown.length > 1 ? 'jeux' : 'jeu'}` : filter === 'declined' && !search ? 'Aucun jeu refusé ni retiré.' : 'Aucun jeu trouvé.';
+  const top = $('library-list').scrollTop;
+  $('library-list').replaceChildren(...shown.map(libraryLine));
+  $('library-list').scrollTop = top;
+}
+async function loadLibrary() {
+  if (!$('library').open) return;
+  library = (await (await fetch('/api/library')).json()).items;
+  renderLibrary();
+}
+$('library').ontoggle = () => loadLibrary().catch(() => {});
+$('library-search').oninput = renderLibrary;
+$('library-filter').onchange = renderLibrary;
+
 async function refresh() {
-  try { render(await (await fetch('/api/status')).json()); } catch { $('line').textContent = 'Application injoignable : est-elle lancée ?'; }
+  try { render(await (await fetch('/api/status')).json()); await loadLibrary(); } catch { $('line').textContent = 'Application injoignable : est-elle lancée ?'; }
 }
 let pendingRefresh = null;
 const soon = () => { clearTimeout(pendingRefresh); pendingRefresh = setTimeout(refresh, 250); };
 
-async function act(path) {
-  try { toast((await post(path)).message || 'OK'); } catch (error) { toast(error.message); }
+async function act(path, body) {
+  try { toast((await post(path, body)).message || 'OK'); } catch (error) { toast(error.message); }
   soon();
 }
 $('claim').onclick = () => act('/api/claim');
@@ -295,7 +398,7 @@ $('quit').onclick = async () => {
   $('line').textContent = 'Application arrêtée.';
 };
 
-const FIELDS = ['epicGiveaways', 'epicCatalog', 'catalogPerDay', 'steam', 'steamCatalog', 'windowsNotifications', 'discordWebhook', 'ntfyUrl', 'autostart', 'country'];
+const FIELDS = ['epicGiveaways', 'epicCatalog', 'catalogPerDay', 'steam', 'steamCatalog', 'catalogAsk', 'windowsNotifications', 'discordWebhook', 'ntfyUrl', 'autostart', 'country'];
 async function loadSettings() {
   const s = await (await fetch('/api/settings')).json();
   for (const key of FIELDS) {
